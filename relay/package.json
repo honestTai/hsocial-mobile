@@ -1,0 +1,22 @@
+{
+  "name": "hsocial-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "hsocial 手机端中继：只转发端到端密文，按 hostId 路由桌面端与 iPhone。",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "hsocial-relay": "src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "dev": "node --watch src/cli.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}
