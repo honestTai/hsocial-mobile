@@ -3,14 +3,21 @@ import Foundation
 import Observation
 import UniformTypeIdentifiers
 
+enum TransferPurpose: String, Codable, Equatable {
+    case inbox
+    case attachment
+}
+
 struct InboxFile: Decodable, Identifiable, Equatable {
     let id, name, sha256: String
     let size: Int
     let sender: String?
     let canRemove: Bool?
     var incoming: Bool? = nil
+    var purpose: String? = nil
     var createdAt: String? = nil
-    var isIncoming: Bool { incoming ?? (canRemove == false) }
+    var isAttachment: Bool { purpose == TransferPurpose.attachment.rawValue }
+    var isIncoming: Bool { !isAttachment && (incoming ?? (canRemove == false)) }
     var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
 }
 
@@ -23,7 +30,7 @@ struct VerifiedDownloadReceipt: Codable, Equatable {
 enum InboxFileDeliveryState: Equatable {
     case verified(verifiedAt: Date)
     case paused(downloadedBytes: Int, totalBytes: Int)
-    case pending, uploaded
+    case pending, uploaded, attachment
 }
 
 private let retryableTransfers = ["offline", "timeout", "disconnected", "network"]
@@ -174,6 +181,7 @@ private let retryableTransfers = ["offline", "timeout", "disconnected", "network
         if let saved = receipt(hostId, file) { return .verified(verifiedAt: saved.verifiedAt) }
         let bytes = partialBytes(hostId: hostId, file: file)
         if bytes > 0 { return .paused(downloadedBytes: bytes, totalBytes: file.size) }
+        if file.isAttachment { return .attachment }
         return file.isIncoming ? .pending : .uploaded
     }
 
@@ -223,8 +231,8 @@ private let retryableTransfers = ["offline", "timeout", "disconnected", "network
     func original(_ target: String) async throws -> InboxFile {
         try await call("openExport", ["target": .string(target)]).decode(InboxFile.self)
     }
-    func upload(_ url: URL, requestId: String, progress: (Double) -> Void) async throws -> InboxFile {
-        try await TransferWorker(client: self).upload(url, requestId: requestId, progress: progress)
+    func upload(_ url: URL, requestId: String, purpose: TransferPurpose = .inbox, progress: (Double) -> Void) async throws -> InboxFile {
+        try await TransferWorker(client: self).upload(url, requestId: requestId, purpose: purpose, progress: progress)
     }
 
     func download(_ file: InboxFile, receiptStore: TransferReceiptStore? = nil, progress: (Double) -> Void = { _ in }) async throws -> URL {
@@ -270,7 +278,7 @@ private actor TransferWorker {
     }
     private static func hex(_ hash: SHA256.Digest) -> String { hash.map { String(format: "%02x", $0) }.joined() }
 
-    func upload(_ url: URL, requestId: String, progress: @MainActor (Double) -> Void) async throws -> InboxFile {
+    func upload(_ url: URL, requestId: String, purpose: TransferPurpose = .inbox, progress: @MainActor (Double) -> Void) async throws -> InboxFile {
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: url)
@@ -287,7 +295,7 @@ private actor TransferWorker {
         let sha = Self.hex(digest.finalize())
         let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         let metadata: [String: JSONValue] = ["name": .string(url.lastPathComponent), "size": .number(Double(size)),
-            "mime": .string(mime), "sha256": .string(sha), "requestId": .string(requestId)]
+            "mime": .string(mime), "sha256": .string(sha), "requestId": .string(requestId), "purpose": .string(purpose.rawValue)]
         var pendingId: String?
         do {
             return try await withReconnect {

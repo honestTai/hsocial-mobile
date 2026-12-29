@@ -428,7 +428,7 @@ final class InboxTransferTests: XCTestCase {
         var welcome = try JSONDecoder().decode(WelcomePayload.self, from: Data(raw.utf8))
         XCTAssertNil(welcome.inbox)
         welcome.inbox = InboxSummary(total: 5, incoming: 4)
-        let rows = #"[{"id":"f","name":"report.txt","sha256":"\#(file.sha256)","size":2,"canRemove":false},{"id":"own","name":"a","sha256":"b","size":1,"incoming":false,"canRemove":false},{"id":"second","name":"s","sha256":"c","size":1,"incoming":true,"canRemove":true}]"#
+        let rows = #"[{"id":"f","name":"report.txt","sha256":"\#(file.sha256)","size":2,"canRemove":false},{"id":"own","name":"a","sha256":"b","size":1,"incoming":false,"canRemove":false},{"id":"chat","name":"photo.png","sha256":"e","size":1,"incoming":true,"purpose":"attachment","canRemove":true},{"id":"second","name":"s","sha256":"c","size":1,"incoming":true,"purpose":"inbox","canRemove":true}]"#
         var listing = try JSONDecoder().decode(JSONValue.self, from: Data(rows.utf8))
         rt.inboxClient = TransferClient(hostId: "hub") { method, args in
             XCTAssertEqual(method, "transfers.list")
@@ -452,6 +452,10 @@ final class InboxTransferTests: XCTestCase {
         XCTAssertEqual(model.inboxDeliveryState(hostId: "hub", file: file), .pending)
         let own = try XCTUnwrap(rt.inboxFiles.first { $0.id == "own" })
         XCTAssertEqual(model.inboxDeliveryState(hostId: "hub", file: own), .uploaded)
+        let chat = try XCTUnwrap(rt.inboxFiles.first { $0.id == "chat" })
+        XCTAssertTrue(chat.isAttachment)
+        XCTAssertFalse(chat.isIncoming)
+        XCTAssertEqual(model.inboxDeliveryState(hostId: "hub", file: chat), .attachment)
         _ = try seed(store, "a")
         XCTAssertEqual(model.inboxDeliveryState(hostId: "hub", file: file), .paused(downloadedBytes: 1, totalBytes: 2))
         model.clearPausedDownload(hostId: "hub", file: file)

@@ -82,7 +82,7 @@ struct ReportsFilesView: View {
                         Button { inboxTarget = target } label: {
                             Label(
                                 pending > 0
-                                    ? "\(target.name) · \(pending) 待下载"
+                                    ? "\(target.name) · \(pending) 待保存"
                                     : target.name + " · " + target.routeCaption,
                                 systemImage: target.isLinuxNode ? "server.rack" : "desktopcomputer"
                             )
@@ -96,7 +96,7 @@ struct ReportsFilesView: View {
                             detail: targets.isEmpty
                                 ? "先配对设备"
                                 : totalPendingInbox > 0
-                                    ? "\(totalPendingInbox) 个新文件待下载，点击选择设备查看"
+                                    ? "\(totalPendingInbox) 个新文件待保存，点击选择设备查看"
                                     : "选择设备，收发手机和电脑上的文件"
                         ) {
                             IconTile(systemName: "arrow.up.arrow.down", color: totalPendingInbox > 0 ? Theme.orange : Theme.ok, size: 40)

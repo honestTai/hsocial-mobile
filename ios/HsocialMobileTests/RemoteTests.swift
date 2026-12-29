@@ -154,4 +154,74 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(blocks.map(\.id), ["u1", "work-t1", "a_ok"])
         XCTAssertTrue(MarkdownBlock.parse("   \n\n  ").isEmpty)
     }
+
+    func testCollabToolEntryLiftsOutOfWorkGroupAndDecodesRemoteOrigin() throws {
+        let raw = #"""
+        {
+          "id": "s1",
+          "title": "Main",
+          "agentId": "antigravity",
+          "modelId": "gemini-4",
+          "createdAt": "2026-12-28T10:00:00.000Z",
+          "updatedAt": "2026-12-28T10:01:00.000Z",
+          "remoteOrigin": {
+            "hostId": "host_mac",
+            "hostName": "MacBook Pro",
+            "platform": "darwin",
+            "sessionId": "parent_1",
+            "sessionTitle": "架构联调",
+            "collabId": "clb_1"
+          },
+          "collabs": [
+            {
+              "id": "clb_1",
+              "scope": "device",
+              "action": "start_session",
+              "direction": "outbound",
+              "status": "running",
+              "sourceHost": {"hostId": "host_mac", "hostName": "MacBook Pro", "platform": "darwin"},
+              "targetHost": {"hostId": "host_linux", "hostName": "Linux Server", "platform": "linux", "headless": true},
+              "targetAgentId": "codex",
+              "role": "后端联调",
+              "startedAt": "2026-12-28T10:00:00.000Z"
+            }
+          ],
+          "entries": [
+            {"id": "u1", "kind": "user", "at": "1", "text": "dispatch"},
+            {"id": "tool1", "kind": "tool", "at": "2", "title": "read", "status": "done"},
+            {
+              "id": "tool_collab",
+              "kind": "tool",
+              "at": "3",
+              "title": "启动子智能体会话",
+              "status": "running",
+              "collab": {
+                "id": "clb_1",
+                "scope": "device",
+                "action": "start_session",
+                "direction": "outbound",
+                "status": "running",
+                "sourceHost": {"hostId": "host_mac", "hostName": "MacBook Pro", "platform": "darwin"},
+                "targetHost": {"hostId": "host_linux", "hostName": "Linux Server", "platform": "linux", "headless": true},
+                "targetAgentId": "codex",
+                "role": "后端联调",
+                "startedAt": "2026-12-28T10:00:00.000Z"
+              }
+            }
+          ]
+        }
+        """#
+        let detail = try decode(SessionDetail.self, raw)
+        XCTAssertEqual(detail.remoteOrigin?.hostId, "host_mac")
+        XCTAssertEqual(detail.remoteOrigin?.collabId, "clb_1")
+        XCTAssertEqual(detail.activeCollab?.targetHostId, "host_linux")
+        XCTAssertEqual(detail.activeCollab?.liveLine, "正在与「Linux Server」协作 · 后端联调")
+        let blocks = ThreadBlock.group(detail.entries)
+        XCTAssertEqual(blocks.map(\.id), ["u1", "work-tool1", "tool_collab"])
+        if case .collab(let entry) = blocks[2] {
+            XCTAssertEqual(entry.collab?.targetHost?.hostName, "Linux Server")
+        } else {
+            XCTFail("collab tool entry should lift into .collab block")
+        }
+    }
 }

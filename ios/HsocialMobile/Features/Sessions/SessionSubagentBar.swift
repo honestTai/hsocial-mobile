@@ -11,6 +11,11 @@ struct SessionSubagentBar: View {
     let childSessions: [SessionDigest]
     let siblingSessions: [SessionDigest]
     let currentSessionId: String
+    var remoteOrigin: RemoteOriginRef? = nil
+    var canJumpToRemoteOrigin: Bool = false
+    var onJumpToRemoteOrigin: (() -> Void)? = nil
+    var remoteLinkedSessions: [RemoteLinkedSession] = []
+    var onOpenRemoteSession: ((String, String?, String) -> Void)? = nil
     let canReportToParent: Bool
     let reportingToParent: Bool
     let onOpenSession: (String) -> Void
@@ -52,8 +57,12 @@ struct SessionSubagentBar: View {
     }
 
     var body: some View {
-        if parentSession != nil || !childSessions.isEmpty {
+        if parentSession != nil || remoteOrigin != nil || !childSessions.isEmpty || !remoteLinkedSessions.isEmpty {
             VStack(alignment: .leading, spacing: 7) {
+                if parentSession == nil, let origin = remoteOrigin {
+                    remoteOriginRow(origin)
+                }
+
                 if let parentSession {
                     parentBreadcrumbRow(parentSession)
                 }
@@ -63,6 +72,10 @@ struct SessionSubagentBar: View {
                     if shouldShowInlineStrip {
                         compactChildStrip
                     }
+                }
+
+                if !remoteLinkedSessions.isEmpty {
+                    remoteLinkedStrip
                 }
             }
             .padding(.horizontal, 12)
@@ -83,6 +96,102 @@ struct SessionSubagentBar: View {
                 .presentationDragIndicator(.visible)
             }
         }
+    }
+
+    private func remoteOriginRow(_ origin: RemoteOriginRef) -> some View {
+        HStack(spacing: 7) {
+            if canJumpToRemoteOrigin, let onJumpToRemoteOrigin {
+                Button {
+                    Haptics.tap()
+                    onJumpToRemoteOrigin()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.left")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.ink3)
+                        Image(systemName: origin.symbolName)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.ink2)
+                        Text(origin.sessionTitle?.isEmpty == false ? "来自 \(origin.hostName) · \(origin.sessionTitle!)" : "来自 \(origin.hostName)")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line, lineWidth: 0.6))
+                }
+                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: origin.symbolName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.ink3)
+                    Text(origin.sessionTitle?.isEmpty == false ? "来自 \(origin.hostName) · \(origin.sessionTitle!)" : "来自设备：\(origin.hostName)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.ink2)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 27)
+                .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            Spacer(minLength: 4)
+        }
+    }
+
+    private var remoteLinkedStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(remoteLinkedSessions) { rs in
+                    Button {
+                        Haptics.tap()
+                        onOpenRemoteSession?(rs.hostId, rs.viaHostId, rs.sessionId)
+                    } label: {
+                        HStack(spacing: 5) {
+                            if rs.waiting {
+                                Circle().fill(Theme.attentionDot).frame(width: 6, height: 6)
+                            } else if rs.running {
+                                Circle().fill(Theme.link).frame(width: 6, height: 6)
+                            } else if rs.failed {
+                                Image(systemName: "exclamationmark.circle.fill")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Theme.danger)
+                            } else {
+                                Image(systemName: rs.symbolName)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(Theme.ink3)
+                            }
+                            Text(rs.hostName)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                            AgentMark(agentId: rs.agentId, size: 12)
+                            Text(rs.role?.isEmpty == false ? rs.role! : rs.title)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.ink2)
+                                .lineLimit(1)
+                                .frame(maxWidth: 120, alignment: .leading)
+                            if !rs.waiting && !rs.running && !rs.failed {
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Theme.ink3)
+                            }
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 27)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(rs.waiting ? Theme.lineControl : Theme.line, lineWidth: 0.6)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
     private func parentBreadcrumbRow(_ parent: SessionDigest) -> some View {

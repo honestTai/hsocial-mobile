@@ -50,6 +50,79 @@ struct SessionDetailView: View {
     private var delegateRole: String? { detail?.delegateRole ?? digest?.delegateRole }
     private var parentSession: SessionDigest? { model.parentSession(hostId: hostId, viaHostId: viaHostId, parentId: parentSessionId) }
     private var childSessions: [SessionDigest] { model.childSessions(hostId: hostId, viaHostId: viaHostId, parentId: sessionId) }
+    private var remoteOrigin: RemoteOriginRef? { detail?.remoteOrigin ?? digest?.remoteOrigin }
+    private var remoteOriginRoute: (hostId: String, viaHostId: String?, sessionId: String)? {
+        guard let origin = remoteOrigin, let sid = origin.sessionId, !sid.isEmpty else { return nil }
+        guard let route = resolvePeerRoute(for: origin.hostId) else { return nil }
+        return (route.hostId, route.viaHostId, sid)
+    }
+    private var activeRunningCollabs: [CollabMeta] {
+        guard running else { return [] }
+        var list: [CollabMeta] = []
+        var seen = Set<String>()
+        for c in detail?.collabs ?? [] where c.isRunning {
+            if seen.insert(c.id).inserted { list.append(c) }
+        }
+        if let entries = detail?.entries {
+            for e in entries.reversed() {
+                if e.kind == .user { break }
+                if e.kind == .tool, let c = e.collab, c.isRunning, seen.insert(c.id).inserted {
+                    list.append(c)
+                }
+            }
+        }
+        return list
+    }
+    private var leadRunningCollab: CollabMeta? {
+        activeRunningCollabs.reversed().first(where: \.isDevice) ?? activeRunningCollabs.last
+    }
+    private var remoteLinkedSessions: [RemoteLinkedSession] {
+        guard let collabs = detail?.collabs, !collabs.isEmpty else { return [] }
+        var byKey: [String: RemoteLinkedSession] = [:]
+        for c in collabs where c.isDevice && c.isSessionAction && c.action != "stop_session" {
+            let snap = resolveCollabSnapshot(c)
+            guard let targetHostId = snap.targetHostId, let targetSid = snap.sessionId, targetHostId != hostId else { continue }
+            let targetDigest = model.sessionDigest(hostId: targetHostId, viaHostId: snap.targetViaHostId, sessionId: targetSid)
+            let item = RemoteLinkedSession(
+                hostId: targetHostId,
+                viaHostId: snap.targetViaHostId,
+                hostName: c.targetHost?.hostName ?? model.targetInfo(hostId: targetHostId, viaHostId: snap.targetViaHostId)?.name ?? targetHostId,
+                platform: c.targetHost?.platform,
+                headless: c.targetHost?.headless,
+                sessionId: targetSid,
+                title: snap.title ?? targetDigest?.title ?? c.role ?? targetSid,
+                agentId: snap.agentId ?? targetDigest?.agentId ?? "codex",
+                role: c.role ?? targetDigest?.delegateRole,
+                running: snap.liveRunning,
+                waiting: targetDigest?.needsYou == true,
+                failed: c.isError || targetDigest?.tone == .failed,
+                updatedAt: targetDigest?.updatedAt ?? c.finishedAt ?? c.startedAt
+            )
+            if let prev = byKey[item.id] {
+                if item.running || item.updatedAt >= prev.updatedAt { byKey[item.id] = item }
+            } else {
+                byKey[item.id] = item
+            }
+        }
+        return byKey.values.sorted { lhs, rhs in
+            let lr = lhs.waiting ? 0 : lhs.running ? 1 : lhs.failed ? 2 : 3
+            let rr = rhs.waiting ? 0 : rhs.running ? 1 : rhs.failed ? 2 : 3
+            if lr != rr { return lr < rr }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+    }
+    private var collabSnapshots: [String: ResolvedCollabSnapshot] {
+        var map: [String: ResolvedCollabSnapshot] = [:]
+        for c in detail?.collabs ?? [] {
+            map[c.id] = resolveCollabSnapshot(c)
+        }
+        for e in detail?.entries ?? [] where e.kind == .tool {
+            if let c = e.collab, map[c.id] == nil {
+                map[c.id] = resolveCollabSnapshot(c)
+            }
+        }
+        return map
+    }
     private var siblingSessions: [SessionDigest] {
         guard let pid = parentSessionId, !pid.isEmpty else { return [] }
         return model.childSessions(hostId: hostId, viaHostId: viaHostId, parentId: pid)
@@ -104,6 +177,15 @@ struct SessionDetailView: View {
                         childSessions: childSessions,
                         siblingSessions: siblingSessions,
                         currentSessionId: sessionId,
+                        remoteOrigin: remoteOrigin,
+                        canJumpToRemoteOrigin: remoteOriginRoute != nil,
+                        onJumpToRemoteOrigin: remoteOriginRoute.map { route in
+                            { openSessionOnHost(hostId: route.hostId, viaHostId: route.viaHostId, sessionId: route.sessionId) }
+                        },
+                        remoteLinkedSessions: remoteLinkedSessions,
+                        onOpenRemoteSession: { targetHostId, targetViaHostId, targetSid in
+                            openSessionOnHost(hostId: targetHostId, viaHostId: targetViaHostId, sessionId: targetSid)
+                        },
                         canReportToParent: parentSession != nil && !running && isUsable && target?.canConfirmWrites == true && !latestAssistantText.isEmpty,
                         reportingToParent: reportingToParent,
                         onOpenSession: openRelatedSession,
@@ -122,6 +204,7 @@ struct SessionDetailView: View {
                         conversationKey: "\(hostId)|\(sessionId)",
                         entries: detail?.entries,
                         artifacts: detail?.artifacts ?? [],
+                        collabSnapshots: collabSnapshots,
                         search: searchQuery,
                         files: SessionFileContext(hostId: hostId, viaHostId: viaHostId, projectId: projectId,
                                                   sessionId: sessionId, fullAccess: target?.hasFullAccess == true),
@@ -142,6 +225,17 @@ struct SessionDetailView: View {
                         },
                         onSelectText: { text in
                             freeSelectText = text
+                        },
+                        onJumpCollab: { collab in
+                            jumpToCollab(collab)
+                        },
+                        onOpenWatchTarget: { watchTarget in
+                            if let hid = watchTarget.hostId, !hid.isEmpty, hid != "local", hid != hostId,
+                               let route = resolvePeerRoute(for: hid) {
+                                openSessionOnHost(hostId: route.hostId, viaHostId: route.viaHostId, sessionId: watchTarget.sessionId)
+                            } else {
+                                openRelatedSession(watchTarget.sessionId)
+                            }
                         }
                     )
                     .equatable()
@@ -288,15 +382,102 @@ struct SessionDetailView: View {
     }
 
     private func openRelatedSession(_ targetSessionId: String) {
-        guard targetSessionId != sessionId else { return }
+        openSessionOnHost(hostId: hostId, viaHostId: viaHostId, sessionId: targetSessionId)
+    }
+
+    private func openSessionOnHost(hostId targetHostId: String, viaHostId targetViaHostId: String?, sessionId targetSessionId: String) {
+        guard !(targetHostId == hostId && targetSessionId == sessionId) else { return }
         KeyboardHelper.dismiss()
-        // 如果导航栈上一层就是目标会话（例如从子智能体返回父会话），直接弹出避免无限叠栈
         if path.count >= 2, case .session(let prevHost, _, let prevSid) = path[path.count - 2],
-           prevHost == hostId, prevSid == targetSessionId {
+           prevHost == targetHostId, prevSid == targetSessionId {
             path.removeLast()
             return
         }
-        path.append(.session(hostId: hostId, viaHostId: viaHostId, sessionId: targetSessionId))
+        path.append(.session(hostId: targetHostId, viaHostId: targetViaHostId, sessionId: targetSessionId))
+    }
+
+    private func resolvePeerRoute(for rawHostId: String?) -> (hostId: String, viaHostId: String?)? {
+        guard let raw = rawHostId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if raw == "local" || raw == hostId { return (hostId, viaHostId) }
+        // 优先匹配手机直连设备
+        if let direct = model.targetInfo(hostId: raw, viaHostId: nil), direct.viaHostId == nil {
+            return (direct.hostId, nil)
+        }
+        // 其次匹配经当前主机 1 跳可达的配对设备
+        let hubId = viaHostId ?? hostId
+        if let via = model.targetInfo(hostId: raw, viaHostId: hubId) {
+            return (via.hostId, via.viaHostId)
+        }
+        // 兜底匹配任意已知控制目标
+        if let any = model.targetInfo(hostId: raw, viaHostId: nil) {
+            return (any.hostId, any.viaHostId)
+        }
+        return nil
+    }
+
+    private func resolveCollabSnapshot(_ collab: CollabMeta) -> ResolvedCollabSnapshot {
+        let route: (hostId: String, viaHostId: String?)? = collab.isDevice
+            ? resolvePeerRoute(for: collab.targetHost?.hostId)
+            : (hostId, viaHostId)
+
+        var matchedDigest: SessionDigest?
+        if let route {
+            let list = model.sessions(hostId: route.hostId, viaHostId: route.viaHostId)
+            if let sid = collab.targetSessionId, !sid.isEmpty {
+                matchedDigest = list.first { $0.id == sid }
+            } else if collab.isDevice && collab.action == "start_session" {
+                matchedDigest = list.first { $0.remoteOrigin?.collabId == collab.id }
+            }
+        }
+
+        let resolvedSid = collab.targetSessionId ?? matchedDigest?.id
+        let resolvedTitle = collab.targetTitle ?? matchedDigest?.title
+        let resolvedAgent = collab.targetAgentId ?? matchedDigest?.agentId
+        let liveRunning = collab.isRunning || matchedDigest?.running == true
+
+        var canJump = false
+        var jumpLabel: String? = nil
+        if route != nil {
+            if collab.isSessionAction, let sid = resolvedSid, !sid.isEmpty {
+                canJump = true
+                if collab.isDevice {
+                    jumpLabel = liveRunning ? "实时观看" : "前往查看"
+                } else {
+                    jumpLabel = liveRunning ? "实时查看" : "查看子会话"
+                }
+            } else if collab.action == "schedule" {
+                canJump = true
+                jumpLabel = "查看定时"
+            } else if collab.action == "send_attachment" {
+                canJump = true
+                jumpLabel = "查看文件"
+            }
+        }
+
+        return ResolvedCollabSnapshot(
+            targetHostId: route?.hostId,
+            targetViaHostId: route?.viaHostId,
+            sessionId: resolvedSid,
+            title: resolvedTitle,
+            agentId: resolvedAgent,
+            liveRunning: liveRunning,
+            canJump: canJump,
+            jumpLabel: jumpLabel
+        )
+    }
+
+    private func jumpToCollab(_ collab: CollabMeta) {
+        let snap = resolveCollabSnapshot(collab)
+        guard let targetHostId = snap.targetHostId else { return }
+        if collab.isSessionAction, let sid = snap.sessionId, !sid.isEmpty {
+            openSessionOnHost(hostId: targetHostId, viaHostId: snap.targetViaHostId, sessionId: sid)
+        } else if collab.action == "schedule" {
+            KeyboardHelper.dismiss()
+            path.append(.schedules(hostId: targetHostId))
+        } else if collab.action == "send_attachment" {
+            KeyboardHelper.dismiss()
+            path.append(.files(hostId: targetHostId))
+        }
     }
 
     private func reportBackToParent() {
@@ -993,6 +1174,18 @@ struct SessionDetailView: View {
                 .padding(.horizontal, 10)
             } else {
                 VStack(spacing: 6) {
+                    if let leadCollab = leadRunningCollab {
+                        let snap = resolveCollabSnapshot(leadCollab)
+                        CollabLiveDock(
+                            collab: leadCollab,
+                            parallelCount: activeRunningCollabs.count,
+                            resolvedTitle: snap.title,
+                            resolvedAgentId: snap.agentId,
+                            canJump: snap.canJump,
+                            jumpLabel: snap.jumpLabel ?? (leadCollab.isDevice ? "实时观看" : "查看子会话"),
+                            onJump: { jumpToCollab(leadCollab) }
+                        )
+                    }
                     if let watch = detail?.watch {
                         SessionWatchBanner(
                             watch: watch,
@@ -1185,10 +1378,22 @@ private struct SessionBackButton: View {
 
 // MARK: - Isolated Thread List (Equatable + Stable Pagination Window + Anti-Jitter Scroll Coordinator)
 
+struct ResolvedCollabSnapshot: Equatable {
+    let targetHostId: String?
+    let targetViaHostId: String?
+    let sessionId: String?
+    let title: String?
+    let agentId: String?
+    let liveRunning: Bool
+    let canJump: Bool
+    let jumpLabel: String?
+}
+
 private struct SessionThreadView: View, Equatable {
     let conversationKey: String
     let entries: [SessionEntry]?
     let artifacts: [SessionArtifact]
+    let collabSnapshots: [String: ResolvedCollabSnapshot]
     let search: String
     let files: SessionFileContext
     let running: Bool
@@ -1203,6 +1408,8 @@ private struct SessionThreadView: View, Equatable {
     let onReview: () -> Void
     let onOpenFile: (String, String) -> Void
     let onSelectText: (String) -> Void
+    let onJumpCollab: (CollabMeta) -> Void
+    let onOpenWatchTarget: (CollabTargetRef) -> Void
 
     @State private var window = ConversationWindowState(pageSize: SessionTurn.pageSize)
     @State private var searchWindow = ConversationWindowState(pageSize: SessionTurn.pageSize)
@@ -1213,6 +1420,7 @@ private struct SessionThreadView: View, Equatable {
         lhs.conversationKey == rhs.conversationKey
             && lhs.entries == rhs.entries
             && lhs.artifacts == rhs.artifacts
+            && lhs.collabSnapshots == rhs.collabSnapshots
             && lhs.search == rhs.search
             && lhs.files == rhs.files
             && lhs.changes == rhs.changes
@@ -1272,8 +1480,10 @@ private struct SessionThreadView: View, Equatable {
 
                 ForEach(displayed) { turn in
                     SessionTurnView(
-                        turn: turn, files: files, isRunning: running && search.isEmpty && turn.id == displayed.last?.id,
-                        onOpenFile: onOpenFile, onSelectText: onSelectText
+                        turn: turn, files: files, collabSnapshots: collabSnapshots,
+                        isRunning: running && search.isEmpty && turn.id == displayed.last?.id,
+                        onOpenFile: onOpenFile, onSelectText: onSelectText,
+                        onJumpCollab: onJumpCollab, onOpenWatchTarget: onOpenWatchTarget
                     )
                     .equatable()
                     .id(turn.id)
@@ -1408,12 +1618,13 @@ enum ThreadBlock: Identifiable, Equatable {
     case assistant(SessionEntry)
     case error(SessionEntry)
     case work(id: String, entries: [SessionEntry])
+    case collab(SessionEntry)
     case answeredPermission(SessionEntry)
     case answeredQuestion(SessionEntry)
 
     var id: String {
         switch self {
-        case .user(let e), .assistant(let e), .error(let e), .answeredPermission(let e), .answeredQuestion(let e): return e.id
+        case .user(let e), .assistant(let e), .error(let e), .collab(let e), .answeredPermission(let e), .answeredQuestion(let e): return e.id
         case .work(let id, _): return "work-\(id)"
         }
     }
@@ -1427,6 +1638,7 @@ enum ThreadBlock: Identifiable, Equatable {
         switch self {
         case .assistant(let entry): return entry.streaming ?? true
         case .work(_, let entries): return entries.contains { $0.kind == .tool && $0.status == "running" }
+        case .collab(let entry): return entry.collab?.isRunning == true || entry.status == "running"
         default: return false
         }
     }
@@ -1455,8 +1667,15 @@ enum ThreadBlock: Identifiable, Equatable {
         }
         for (index, e) in entries.enumerated() {
             switch e.kind {
-            case .thought, .tool:
+            case .thought:
                 workBuf.append(e)
+            case .tool:
+                if e.collab != nil {
+                    flushWork()
+                    result.append(.collab(e))
+                } else {
+                    workBuf.append(e)
+                }
             case .user:
                 flushWork()
                 result.append(.user(e))
@@ -1488,24 +1707,75 @@ enum ThreadBlock: Identifiable, Equatable {
     }
 }
 
+private enum RenderedTurnItem: Identifiable, Equatable {
+    case single(ThreadBlock)
+    case collabGroup(id: String, entries: [SessionEntry])
+
+    var id: String {
+        switch self {
+        case .single(let block): return block.id
+        case .collabGroup(let id, _): return "cg-\(id)"
+        }
+    }
+}
+
 private struct SessionTurnView: View, Equatable {
     let turn: SessionTurn
     let files: SessionFileContext
+    let collabSnapshots: [String: ResolvedCollabSnapshot]
     let isRunning: Bool
     let onOpenFile: (String, String) -> Void
     let onSelectText: (String) -> Void
+    let onJumpCollab: (CollabMeta) -> Void
+    let onOpenWatchTarget: (CollabTargetRef) -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.turn == rhs.turn && lhs.files == rhs.files && lhs.isRunning == rhs.isRunning
+        lhs.turn == rhs.turn
+            && lhs.files == rhs.files
+            && lhs.collabSnapshots == rhs.collabSnapshots
+            && lhs.isRunning == rhs.isRunning
+    }
+
+    private var renderedItems: [RenderedTurnItem] {
+        var out: [RenderedTurnItem] = []
+        var richBuf: [SessionEntry] = []
+        func flushRich() {
+            if let first = richBuf.first {
+                out.append(.collabGroup(id: first.id, entries: richBuf))
+                richBuf = []
+            }
+        }
+        for block in turn.blocks {
+            if case .collab(let entry) = block, entry.collab?.isRichAction == true {
+                richBuf.append(entry)
+            } else {
+                flushRich()
+                out.append(.single(block))
+            }
+        }
+        flushRich()
+        return out
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(turn.blocks) { block in
-                ThreadBlockView(block: block, files: files,
-                                isStreaming: block.isStreaming(activeTail: isRunning && block.id == turn.blocks.last?.id),
-                                onOpenFile: onOpenFile, onSelectText: onSelectText)
+            ForEach(renderedItems) { item in
+                switch item {
+                case .collabGroup(_, let entries):
+                    CollabRelayGroup(
+                        entries: entries,
+                        collabSnapshots: collabSnapshots,
+                        onJump: onJumpCollab,
+                        onOpenWatchTarget: onOpenWatchTarget
+                    )
                     .equatable()
+                case .single(let block):
+                    ThreadBlockView(block: block, files: files, collabSnapshots: collabSnapshots,
+                                    isStreaming: block.isStreaming(activeTail: isRunning && block.id == turn.blocks.last?.id),
+                                    onOpenFile: onOpenFile, onSelectText: onSelectText,
+                                    onJumpCollab: onJumpCollab, onOpenWatchTarget: onOpenWatchTarget)
+                        .equatable()
+                }
             }
             ForEach(files.links(for: turn, streaming: isRunning)) { link in
                 SessionFileButton(link: link, files: files, onOpen: onOpenFile)
@@ -1518,12 +1788,18 @@ private struct SessionTurnView: View, Equatable {
 private struct ThreadBlockView: View, Equatable {
     let block: ThreadBlock
     let files: SessionFileContext
+    let collabSnapshots: [String: ResolvedCollabSnapshot]
     let isStreaming: Bool
     let onOpenFile: (String, String) -> Void
     let onSelectText: (String) -> Void
+    let onJumpCollab: (CollabMeta) -> Void
+    let onOpenWatchTarget: (CollabTargetRef) -> Void
 
     static func == (lhs: ThreadBlockView, rhs: ThreadBlockView) -> Bool {
-        lhs.block == rhs.block && lhs.files == rhs.files && lhs.isStreaming == rhs.isStreaming
+        lhs.block == rhs.block
+            && lhs.files == rhs.files
+            && lhs.collabSnapshots == rhs.collabSnapshots
+            && lhs.isStreaming == rhs.isStreaming
     }
 
     var body: some View {
@@ -1572,6 +1848,20 @@ private struct ThreadBlockView: View, Equatable {
             .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Theme.dangerBorder, lineWidth: 0.5))
         case .work(_, let entries):
             WorkGroupView(entries: entries)
+        case .collab(let entry):
+            if let collab = entry.collab {
+                if collab.isRichAction {
+                    CollabRelayGroup(
+                        entries: [entry],
+                        collabSnapshots: collabSnapshots,
+                        onJump: onJumpCollab,
+                        onOpenWatchTarget: onOpenWatchTarget
+                    )
+                    .equatable()
+                } else {
+                    CollabProbePill(collab: collab).equatable()
+                }
+            }
         case .answeredQuestion(let entry):
             AnsweredQuestionView(entry: entry)
         case .answeredPermission(let entry):
@@ -1598,7 +1888,7 @@ private struct ThreadBlockView: View, Equatable {
     }
 }
 
-/// 折叠工作轨：思考与工具调用合并成轻盈胶囊行，点开沿蓝线展开详情。
+/// 极简纯白/暗面细描边工作轨：自动识别 Python/TS/Node/Rust/Git/Docker/MCP 语义标 + 微弧 Loading，折叠态始终露出活跃步。
 private struct WorkGroupView: View, Equatable {
     let entries: [SessionEntry]
     @State private var expanded = false
@@ -1608,30 +1898,27 @@ private struct WorkGroupView: View, Equatable {
     }
 
     private var tools: [SessionEntry] { entries.filter { $0.kind == .tool } }
-    private var isRunning: Bool { tools.contains { $0.status == "running" } }
-    private var failedCount: Int { tools.filter { $0.status == "error" }.count }
+    private var runningTools: [SessionEntry] { tools.filter { $0.status == "running" } }
+    private var isRunning: Bool { !runningTools.isEmpty }
+    private var failedCount: Int { tools.filter { $0.status == "error" || $0.status == "failed" }.count }
     private var totalMs: Double { tools.compactMap(\.durationMs).reduce(0, +) }
 
     private var duration: String {
         let s = Int(totalMs / 1000)
-        return s >= 60 ? "\(s / 60) 分 \(s % 60) 秒" : "\(s) 秒"
+        return s >= 60 ? "\(s / 60)m \(s % 60)s" : "\(s)s"
     }
 
     private var summaryText: String {
-        if let active = tools.last(where: { $0.status == "running" }) {
-            return "正在\(active.title ?? "执行工具")…"
-        }
-        var parts: [String] = []
-        parts.append(tools.isEmpty ? "已思考" : totalMs >= 1000 ? "已处理 \(duration)" : "已处理")
-        parts.append("\(entries.count) 步")
-        return parts.joined(separator: " · ")
+        if tools.isEmpty { return "已思考 · \(entries.count) 步" }
+        let base = totalMs >= 1000 ? "已执行 \(tools.count) 步 · \(duration)" : "已执行 \(tools.count) 步"
+        return isRunning ? "正在处理 · \(tools.count) 步" : base
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 Haptics.select()
-                withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+                withAnimation(.snappy(duration: 0.18)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right")
@@ -1643,112 +1930,159 @@ private struct WorkGroupView: View, Equatable {
                     if !tools.isEmpty {
                         HStack(spacing: -5) {
                             ForEach(Array(tools.prefix(3).enumerated()), id: \.offset) { idx, t in
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(Theme.card)
-                                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.line, lineWidth: 0.5))
-                                    Image(systemName: toolIcon(t))
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(t.status == "error" ? Theme.danger : Theme.icon)
-                                }
-                                .frame(width: 22, height: 22)
+                                let rt = ToolRuntimeKind.detect(title: t.title, command: t.command)
+                                ToolRuntimeTile(
+                                    runtime: rt,
+                                    loading: t.status == "running",
+                                    failed: t.status == "error" || t.status == "failed",
+                                    size: 20
+                                )
+                                .equatable()
                                 .zIndex(Double(3 - idx))
                             }
                         }
                     }
 
                     Text(summaryText)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(Theme.workText)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Theme.ink)
                         .lineLimit(1)
-
-                    if failedCount > 0 {
-                        Text("\(failedCount) 失败")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Theme.danger)
-                    }
 
                     Spacer(minLength: 4)
 
                     if isRunning {
-                        TypingDots(dotSize: 3.2)
+                        HStack(spacing: 4) {
+                            TypingDots(dotSize: 2.5)
+                            Text("\(runningTools.count) 项执行中")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.ink3)
+                        }
+                    } else if failedCount > 0 {
+                        Text("\(failedCount) 失败")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Theme.danger)
+                    } else {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Theme.ok)
+                            .frame(width: 15, height: 15)
+                            .background(Theme.okTint, in: Circle())
                     }
                 }
-                .padding(.vertical, 3)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            if expanded {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(entries) { e in
-                        if e.kind == .assistant {
-                            MarkdownText(text: BotPresentationCache.assistantDisplayText(e.text ?? "")).equatable()
-                        } else if e.kind == .thought {
-                            Text(e.text ?? "")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(Theme.ink3)
-                        } else if e.kind == .tool {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: e.status == "done" ? "checkmark.circle.fill" : e.status == "error" ? "xmark.circle.fill" : "circle.dotted")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(e.status == "done" ? Theme.ok : e.status == "error" ? Theme.danger : Theme.ink)
-                                    Text(e.title ?? "工具调用")
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                        .foregroundStyle(Theme.ink)
-                                    Spacer()
-                                    if let ms = e.durationMs {
-                                        Text(String(format: "%.1fs", ms / 1000))
-                                            .font(.system(size: 11.5).monospacedDigit())
-                                            .foregroundStyle(Theme.faint)
-                                    }
-                                }
-                                if let cmd = e.command, !cmd.isEmpty {
-                                    ZStack(alignment: .topTrailing) {
-                                        Text(cmd)
-                                            .font(.system(size: 12, design: .monospaced))
-                                            .foregroundStyle(Theme.ink2)
-                                            .padding(.leading, 8)
-                                            .padding(.trailing, 36)
-                                            .padding(.vertical, 8)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        InlineCopyMiniButton(text: cmd)
-                                            .padding(4)
-                                    }
-                                    .background(Theme.codeBlock, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                }
-                                if let out = e.output, !out.isEmpty {
-                                    Text(String(out.prefix(500)))
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(Theme.ink3)
-                                        .lineLimit(5)
-                                }
-                            }
-                        }
+            // 折叠态始终露出正在运行的步骤，展开态显示全部步骤
+            let shownEntries: [SessionEntry] = expanded ? entries : runningTools
+            if !shownEntries.isEmpty {
+                ForEach(shownEntries) { e in
+                    Divider().overlay(Theme.lineSubtle)
+                    if e.kind == .assistant {
+                        MarkdownText(text: BotPresentationCache.assistantDisplayText(e.text ?? ""))
+                            .equatable()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                    } else if e.kind == .thought {
+                        Text(e.text ?? "")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.ink3)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                    } else if e.kind == .tool {
+                        toolStepRow(e)
                     }
                 }
-                .padding(.leading, 14)
-                .overlay(alignment: .leading) {
-                    Capsule().fill(Theme.line).frame(width: 1.5).padding(.vertical, 2)
-                }
-                .padding(.leading, 8)
             }
         }
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line, lineWidth: 0.6))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    private func toolIcon(_ e: SessionEntry) -> String {
-        let cmd = ((e.command ?? "") + " " + (e.title ?? "")).lowercased()
-        if cmd.contains("start_session") || cmd.contains("invoke_subagent") || cmd.contains("watch_sessions") || cmd.contains("subagent") || cmd.contains("子智能体") {
-            return "arrow.triangle.branch"
+    @ViewBuilder
+    private func toolStepRow(_ e: SessionEntry) -> some View {
+        let rt = ToolRuntimeKind.detect(title: e.title, command: e.command)
+        let running = e.status == "running"
+        let failed = e.status == "error" || e.status == "failed"
+        let label = (e.command?.isEmpty == false ? e.command! : (e.title ?? "工具调用"))
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ToolRuntimeTile(runtime: rt, loading: running, failed: failed, size: 22)
+                    .equatable()
+
+                Text(rt.verbLabel)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(failed ? Theme.danger : Theme.ink)
+                    .fixedSize()
+
+                Text(label)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(failed ? Theme.dangerText : Theme.ink)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                Spacer(minLength: 4)
+
+                if running {
+                    TypingDots(dotSize: 2.3)
+                } else if failed {
+                    Text("失败")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.danger)
+                } else {
+                    if let ms = e.durationMs, ms >= 500 {
+                        Text(String(format: "%.1fs", ms / 1000))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(Theme.faint)
+                    }
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Theme.ok)
+                        .frame(width: 14, height: 14)
+                        .background(Theme.okTint, in: Circle())
+                }
+            }
+
+            if expanded {
+                if let cmd = e.command, !cmd.isEmpty {
+                    ZStack(alignment: .topTrailing) {
+                        Text("$ \(cmd)")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(Theme.ink2)
+                            .padding(.leading, 9)
+                            .padding(.trailing, 34)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        InlineCopyMiniButton(text: cmd)
+                            .padding(4)
+                    }
+                    .background(Theme.codeBlock, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.lineSubtle, lineWidth: 0.5))
+                }
+                if let out = e.output, !out.isEmpty {
+                    Text(String(out.prefix(500)))
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(failed ? Theme.dangerText : Theme.ink3)
+                        .lineLimit(6)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.codeBlock, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
         }
-        if cmd.contains("get_session") || cmd.contains("send_message") || cmd.contains("list_sessions") {
-            return "person.2"
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) {
+            if running {
+                SubtleBottomShimmer(color: rt.ringColors.0)
+            }
         }
-        if cmd.contains("hot") { return "flame" }
-        if cmd.contains("search") { return "magnifyingglass" }
-        if cmd.contains("comment") { return "text.bubble" }
-        return "terminal"
     }
 }
 

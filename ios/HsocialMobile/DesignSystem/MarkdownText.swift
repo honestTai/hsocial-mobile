@@ -126,29 +126,56 @@ private struct MarkdownBlockRow: View, Equatable {
             .clipped()
         case .table(let rows):
             let displayRows = rows.count > 120 ? Array(rows.prefix(120)) : rows
+            let colCount = displayRows.map(\.count).max() ?? 0
+            let colWidths: [CGFloat] = (0..<colCount).map { colIdx in
+                var maxUnits: CGFloat = 0
+                var hasLongPath = false
+                for row in displayRows.prefix(40) {
+                    let raw = colIdx < row.count ? row[colIdx] : ""
+                    let clean = MarkdownCache.normalizeBrTags(raw)
+                    for line in clean.components(separatedBy: "\n") {
+                        var units: CGFloat = 0
+                        for scalar in line.unicodeScalars {
+                            units += scalar.value > 0x7F ? 1.9 : 1.0
+                        }
+                        if units > maxUnits { maxUnits = units }
+                        if line.contains("/") && line.count >= 18 { hasLongPath = true }
+                    }
+                }
+                if !hasLongPath && maxUnits <= 26 {
+                    // Protect CJK label columns (e.g. "级别: 用户态（可操作）") from squeezing vertically
+                    return min(max(maxUnits * 7.2 + 22, 92), 146)
+                }
+                return min(max(maxUnits * 6.8 + 20, 150), 230)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(displayRows.enumerated()), id: \.offset) { r, row in
-                            GridRow {
-                                ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                    MarkdownCache.inlineText(cell, allowCache: cacheInline)
-                                        .font(.system(size: 13, weight: r == 0 ? .semibold : .regular))
-                                        .foregroundStyle(r == 0 ? Theme.ink : Theme.prose)
-                                        .lineLimit(3)
-                                        .frame(maxWidth: 220, alignment: .leading)
+                            HStack(alignment: .top, spacing: 14) {
+                                ForEach(0..<colCount, id: \.self) { cIdx in
+                                    let cell = cIdx < row.count ? row[cIdx] : "—"
+                                    MarkdownCache.inlineText(cell, allowCache: cacheInline, inTable: true)
+                                        .font(.system(size: r == 0 ? 12 : 12.5, weight: r == 0 ? .semibold : (cIdx == 0 ? .medium : .regular)))
+                                        .foregroundStyle(r == 0 ? Theme.ink3 : (cIdx == 0 ? Theme.ink : Theme.prose))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(width: cIdx < colWidths.count ? colWidths[cIdx] : 120, alignment: .leading)
                                 }
                             }
-                            if r == 0 { Divider().background(Theme.lineSubtle) }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(r == 0 ? Theme.subtle.opacity(0.6) : Color.clear)
+                            if r < displayRows.count - 1 {
+                                Divider().overlay(Theme.lineSubtle)
+                            }
                         }
                     }
-                    .padding(11)
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.codeBlock, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.lineSubtle, lineWidth: 0.5))
-                .clipped()
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line, lineWidth: 0.6))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 if rows.count > displayRows.count {
                     Text("表格共 \(rows.count) 行，为保持流畅已展示前 \(displayRows.count) 行")
                         .font(.system(size: 11.5))
@@ -274,26 +301,59 @@ enum MarkdownCache {
         return parsed
     }
 
-    static func inlineText(_ s: String, allowCache: Bool = true) -> Text {
-        // 纯文本无常见 Markdown 符号时直接跳过 cmark，极速返回
-        if !s.contains("*") && !s.contains("`") && !s.contains("[") && !s.contains("_") && !s.contains("~") {
-            return Text(s)
+    /// Converts `<br>`, `<br/>`, `<br />` outside inline code spans into actual line breaks (`\n`).
+    static func normalizeBrTags(_ s: String) -> String {
+        guard s.contains("<") else { return s }
+        var out = ""
+        out.reserveCapacity(s.count)
+        var inCode = false
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let ch = s[idx]
+            if ch == "`" {
+                inCode.toggle()
+                out.append(ch)
+                idx = s.index(after: idx)
+                continue
+            }
+            if !inCode && ch == "<" {
+                let tail = s[idx...]
+                if let close = tail.firstIndex(of: ">") {
+                    let tag = s[idx...close].trimmingCharacters(in: .whitespaces).lowercased()
+                    if tag == "<br>" || tag == "<br/>" || tag == "<br />" {
+                        out.append("\n")
+                        idx = s.index(after: close)
+                        continue
+                    }
+                }
+            }
+            out.append(ch)
+            idx = s.index(after: idx)
         }
-        let key = s as NSString
+        return out
+    }
+
+    static func inlineText(_ s: String, allowCache: Bool = true, inTable: Bool = false) -> Text {
+        let normalized = normalizeBrTags(s)
+        // 纯文本无常见 Markdown 符号时直接跳过 cmark，极速返回
+        if !normalized.contains("*") && !normalized.contains("`") && !normalized.contains("[") && !normalized.contains("_") && !normalized.contains("~") {
+            return Text(normalized)
+        }
+        let key = ((inTable ? "\u{1F}" : "") + normalized) as NSString
         if let hit = inlineCache.object(forKey: key) { return Text(hit.attr) }
-        if var attr = try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+        if var attr = try? AttributedString(markdown: normalized, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
             for run in attr.runs where run.inlinePresentationIntent?.contains(.code) == true {
-                attr[run.range].foregroundColor = Theme.inlineCodeText
-                attr[run.range].backgroundColor = Theme.inlineCodeBg
-                attr[run.range].font = .system(size: 13.5, design: .monospaced)
+                attr[run.range].foregroundColor = inTable ? Theme.ink : Theme.inlineCodeText
+                attr[run.range].backgroundColor = inTable ? Theme.subtle : Theme.inlineCodeBg
+                attr[run.range].font = .system(size: inTable ? 12 : 13.5, design: .monospaced)
             }
             if allowCache {
-                let cost = max(64, s.utf8.count * 3)
+                let cost = max(64, normalized.utf8.count * 3)
                 inlineCache.setObject(AttrBox(attr), forKey: key, cost: cost)
             }
             return Text(attr)
         }
-        return Text(s)
+        return Text(normalized)
     }
 }
 

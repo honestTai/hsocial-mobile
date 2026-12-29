@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import PhotosUI
 
 @MainActor @Observable final class FileDraft {
+    let purpose: TransferPurpose
     var files: [InboxFile] = []
     var progress: Double?
     var error: String?
@@ -14,6 +15,9 @@ import PhotosUI
     var photo: PhotosPickerItem?
     var route: String?
     var ids: JSONValue { .array(files.map { .string($0.id) }) }
+    init(purpose: TransferPurpose = .attachment) {
+        self.purpose = purpose
+    }
     func reset() {
         operation?.cancel()
         operation = nil
@@ -40,7 +44,7 @@ import PhotosUI
         retry = nil
         operation = Task { [self] in
             do {
-                let file = try await model.transfers(target).upload(url, requestId: request) { if !Task.isCancelled { self.progress = $0 } }
+                let file = try await model.transfers(target).upload(url, requestId: request, purpose: purpose) { if !Task.isCancelled { self.progress = $0 } }
                 try Task.checkCancellation()
                 add(file, on: target)
             } catch {
@@ -123,7 +127,7 @@ struct DeviceInboxView: View {
     let target: ControlTarget
     var choose: ((InboxFile) -> Void)? = nil
     @State private var files: [InboxFile] = []
-    @State private var draft = FileDraft()
+    @State private var draft = FileDraft(purpose: .inbox)
     @State private var share: SavedFile?
     @State private var removing: InboxFile?
     @State private var loading = false
@@ -132,20 +136,30 @@ struct DeviceInboxView: View {
     private var inboxRevision: Int { target.viaHostId == nil ? model.runtime(target.hostId)?.inboxRevision ?? 0 : 0 }
     private struct SavedFile: Identifiable { let url: URL; var id: URL { url } }
 
+    private var transferFiles: [InboxFile] { files.filter { !$0.isAttachment } }
+    private var attachmentFiles: [InboxFile] { files.filter(\.isAttachment) }
+
+    private var spoolUsageText: String {
+        let totalBytes = files.reduce(0) { $0 + $1.size }
+        let mib = Double(totalBytes) / (1024.0 * 1024.0)
+        let used = totalBytes <= 0 ? "0" : (mib < 0.1 ? "0.1" : (mib >= 100 ? "\(Int(mib.rounded()))" : String(format: "%.1f", mib)))
+        return "暂存空间 \(used) / 512 MiB"
+    }
+
     private var statusSummaryText: String? {
-        let states = files.map { model.inboxDeliveryState(hostId: target.hostId, file: $0) }
+        let states = transferFiles.map { model.inboxDeliveryState(hostId: target.hostId, file: $0) }
         var pending = 0
         var verified = 0
         for state in states {
             switch state {
             case .pending, .paused: pending += 1
             case .verified: verified += 1
-            case .uploaded: break
+            case .uploaded, .attachment: break
             }
         }
         var parts: [String] = []
-        if pending > 0 { parts.append("待下载 \(pending)") }
-        if verified > 0 { parts.append("已校验 \(verified)") }
+        if pending > 0 { parts.append("待保存 \(pending)") }
+        if verified > 0 { parts.append("已保存 \(verified)") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -159,64 +173,11 @@ struct DeviceInboxView: View {
                     }
                     FileDraftStatus(draft: draft, target: target)
                     if loading { ProgressView() }
-                } header: { Text(target.name) } footer: { Text("\(target.routeCaption) · 单文件最多 64 MiB") }
+                } header: { Text(target.name) } footer: { Text("\(target.routeCaption) · 单文件上限 64 MiB · \(spoolUsageText)") }
                 Section {
-                    if files.isEmpty && !loading { Text("暂无文件").foregroundStyle(.secondary) }
-                    ForEach(files) { file in
-                        let delivery = model.inboxDeliveryState(hostId: target.hostId, file: file)
-                        let isDownloading = activeDownloadId == file.id && draft.progress != nil
-                        Button {
-                            if let choose { choose(file); dismiss() } else { download(file: file) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .center, spacing: 10) {
-                                    Image(systemName: rowLeadingIcon(delivery: delivery, isDownloading: isDownloading))
-                                        .foregroundStyle(rowLeadingTint(delivery: delivery, isDownloading: isDownloading))
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 6) {
-                                            Text(file.name)
-                                                .foregroundStyle(Theme.ink)
-                                                .lineLimit(2)
-                                            if choose == nil {
-                                                deliveryBadge(delivery: delivery, isDownloading: isDownloading)
-                                            }
-                                        }
-                                        Text(rowSubtitle(file: file, delivery: delivery, isDownloading: isDownloading))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 6)
-                                    if choose != nil {
-                                        Image(systemName: "plus")
-                                            .foregroundStyle(Theme.link)
-                                    } else if isDownloading {
-                                        ProgressView().controlSize(.small)
-                                    } else if case .paused = delivery {
-                                        Image(systemName: "play.circle.fill")
-                                            .foregroundStyle(Theme.orange)
-                                    } else if case .verified = delivery {
-                                        Image(systemName: "arrow.down.circle")
-                                            .foregroundStyle(.secondary)
-                                    } else {
-                                        Image(systemName: "square.and.arrow.down")
-                                            .foregroundStyle(Theme.link)
-                                    }
-                                }
-                                if choose == nil, case .paused(let downloaded, let total) = delivery, total > 0, !isDownloading {
-                                    ProgressView(value: Double(downloaded) / Double(total))
-                                        .tint(Theme.orange)
-                                }
-                            }
-                        }.swipeActions {
-                            if choose == nil, case .paused = delivery {
-                                Button("放弃断点", role: .destructive) {
-                                    model.clearPausedDownload(hostId: target.hostId, file: file)
-                                }
-                            }
-                            if choose == nil, target.canConfirmWrites, file.canRemove == true {
-                                Button("删除", role: .destructive) { removing = file }
-                            }
-                        }
+                    if transferFiles.isEmpty && !loading { Text("暂无互传文件").foregroundStyle(.secondary) }
+                    ForEach(transferFiles) { file in
+                        inboxRow(file)
                     }
                 } header: {
                     HStack {
@@ -229,6 +190,23 @@ struct DeviceInboxView: View {
                         }
                     }
                 }.disabled(draft.progress != nil)
+                if !attachmentFiles.isEmpty {
+                    Section {
+                        ForEach(attachmentFiles) { file in
+                            inboxRow(file)
+                        }
+                    } header: {
+                        HStack {
+                            Text("聊天附件")
+                            Spacer()
+                            if choose == nil {
+                                Text("不计入互传提醒")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }.disabled(draft.progress != nil)
+                }
                 if choose == nil, model.allFiles.contains(where: { $0.hostId == target.hostId }) {
                     Section("下载共享原件") {
                         ForEach(model.allFiles.filter { $0.hostId == target.hostId }) { item in
@@ -264,24 +242,112 @@ struct DeviceInboxView: View {
             }
         }.interactiveDismissDisabled(draft.progress != nil)
     }
-    private func rowLeadingIcon(delivery: InboxFileDeliveryState, isDownloading: Bool) -> String {
-        if isDownloading { return "arrow.down.doc" }
-        switch delivery {
-        case .verified: return "checkmark.seal.fill"
-        case .paused: return "pause.circle.fill"
-        case .pending: return "doc.badge.arrow.down"
-        case .uploaded: return "doc"
+    @ViewBuilder
+    private func inboxRow(_ file: InboxFile) -> some View {
+        let delivery = model.inboxDeliveryState(hostId: target.hostId, file: file)
+        let isDownloading = activeDownloadId == file.id && draft.progress != nil
+        Button {
+            if let choose { choose(file); dismiss() } else { download(file: file) }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: 10) {
+                    fileTypeBadge(for: file.name)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(file.name)
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(2)
+                            if choose == nil {
+                                deliveryBadge(delivery: delivery, isDownloading: isDownloading)
+                            }
+                        }
+                        Text(rowSubtitle(file: file, delivery: delivery, isDownloading: isDownloading))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 6)
+                    if choose != nil {
+                        Image(systemName: "plus")
+                            .foregroundStyle(Theme.link)
+                    } else if isDownloading {
+                        ProgressView().controlSize(.small)
+                    } else if case .paused = delivery {
+                        Image(systemName: "play.circle.fill")
+                            .foregroundStyle(Theme.orange)
+                    } else if case .pending = delivery {
+                        Text("保存")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
+                    } else if case .verified = delivery {
+                        Image(systemName: "arrow.down.circle")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "square.and.arrow.down")
+                            .foregroundStyle(Theme.ink3)
+                    }
+                }
+                if choose == nil, case .paused(let downloaded, let total) = delivery, total > 0, !isDownloading {
+                    ProgressView(value: Double(downloaded) / Double(total))
+                        .tint(Theme.orange)
+                }
+            }
+        }.swipeActions {
+            if choose == nil, case .paused = delivery {
+                Button("放弃断点", role: .destructive) {
+                    model.clearPausedDownload(hostId: target.hostId, file: file)
+                }
+            }
+            if choose == nil, target.canConfirmWrites, file.canRemove == true {
+                Button("删除", role: .destructive) { removing = file }
+            }
         }
     }
 
-    private func rowLeadingTint(delivery: InboxFileDeliveryState, isDownloading: Bool) -> Color {
-        if isDownloading { return Theme.link }
-        switch delivery {
-        case .verified: return Theme.ok
-        case .paused: return Theme.orange
-        case .pending: return Theme.link
-        case .uploaded: return Theme.ink3
+    @ViewBuilder
+    private func fileTypeBadge(for name: String) -> some View {
+        let ext = (name as NSString).pathExtension.lowercased()
+        let spec: (symbol: String?, label: String?, bg: Color) = {
+            if ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "bmp", "svg", "avif"].contains(ext) {
+                return ("photo", nil, Color(red: 0.23, green: 0.51, blue: 0.96))
+            }
+            if ext == "pdf" {
+                return (nil, "PDF", Color(red: 0.94, green: 0.27, blue: 0.27))
+            }
+            if ["xlsx", "xls", "csv", "tsv", "numbers", "ods"].contains(ext) {
+                return ("tablecells", nil, Color(red: 0.09, green: 0.64, blue: 0.29))
+            }
+            if ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg"].contains(ext) {
+                return ("doc.zipper", nil, Color(red: 0.44, green: 0.44, blue: 0.48))
+            }
+            if ["mp4", "mov", "webm", "mkv", "avi", "m4v"].contains(ext) {
+                return ("video.fill", nil, Color(red: 0.15, green: 0.39, blue: 0.92))
+            }
+            if ["mp3", "wav", "m4a", "flac", "ogg", "aac", "opus"].contains(ext) {
+                return ("music.note", nil, Color(red: 0.49, green: 0.23, blue: 0.93))
+            }
+            if ["ts", "tsx", "js", "jsx", "py", "rs", "go", "swift", "kt", "json", "yaml", "yml", "md", "html", "css", "sh"].contains(ext) {
+                return ("chevron.left.forwardslash.chevron.right", nil, Color(red: 0.85, green: 0.47, blue: 0.02))
+            }
+            return ("doc.text", nil, Color(red: 0.39, green: 0.45, blue: 0.55))
+        }()
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(spec.bg)
+            if let label = spec.label {
+                Text(label)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+            } else if let symbol = spec.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
         }
+        .frame(width: 34, height: 34)
     }
 
     @ViewBuilder
@@ -292,14 +358,16 @@ struct DeviceInboxView: View {
         } else {
             switch delivery {
             case .verified:
-                statusPill("已下载 · 已校验", fg: Theme.ok, bg: Theme.ok.opacity(0.12))
+                statusPill("已保存 · 已校验", fg: Theme.ok, bg: Theme.ok.opacity(0.12))
             case .paused(let downloaded, let total):
                 let pct = total > 0 ? Int((Double(downloaded) / Double(total) * 100).rounded()) : 0
                 statusPill("断点暂停 · \(pct)%", fg: Theme.orange, bg: Theme.orange.opacity(0.14))
             case .pending:
-                statusPill("待下载", fg: Theme.link, bg: Theme.link.opacity(0.12))
+                statusPill("待保存", fg: Theme.link, bg: Theme.link.opacity(0.12))
+            case .attachment:
+                statusPill("聊天附件", fg: Theme.ink3, bg: Theme.subtle)
             case .uploaded:
-                statusPill("我上传的", fg: Theme.ink3, bg: Theme.subtle)
+                statusPill("我发送的", fg: Theme.ink3, bg: Theme.subtle)
             }
         }
     }
@@ -329,6 +397,11 @@ struct DeviceInboxView: View {
         case .pending:
             if let sender = file.sender, !sender.isEmpty {
                 return "\(file.sizeText) · 来自 \(sender)"
+            }
+            return file.sizeText
+        case .attachment:
+            if let sender = file.sender, !sender.isEmpty {
+                return "\(file.sizeText) · \(sender)"
             }
             return file.sizeText
         case .uploaded:

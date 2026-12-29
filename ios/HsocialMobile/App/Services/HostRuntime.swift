@@ -730,6 +730,7 @@ final class HostRuntime: Identifiable {
         let toolCount = detail.entries.lazy.filter { $0.kind == .tool }.count
         let lastTool = detail.entries.last { $0.kind == .tool }
         let lastText = detail.entries.reversed().first { $0.kind == .assistant || $0.kind == .error }
+        let activeCollab = running ? detail.activeCollab : nil
         let tone: SessionTone
         let line: String
         if let first = pending.first {
@@ -741,6 +742,9 @@ final class HostRuntime: Identifiable {
         } else if running, let retry = detail.retry {
             tone = .running
             line = retry.label
+        } else if running, let activeCollab {
+            tone = .running
+            line = activeCollab.liveLine
         } else if running {
             tone = .running
             line = (lastTool?.status == "running" ? (lastTool?.title ?? lastTool?.command) : nil) ?? "正在执行…"
@@ -759,7 +763,8 @@ final class HostRuntime: Identifiable {
             tone: tone, line: line, toolCount: Double(toolCount), pending: pending, questionCount: questions,
             origin: detail.origin, scheduleId: detail.scheduleId, scheduleName: detail.scheduleName,
             plan: running ? detail.plan : nil,
-            parentSessionId: detail.parentSessionId, delegateRole: detail.delegateRole
+            parentSessionId: detail.parentSessionId, delegateRole: detail.delegateRole,
+            remoteOrigin: detail.remoteOrigin, activeCollab: activeCollab
         )
     }
 

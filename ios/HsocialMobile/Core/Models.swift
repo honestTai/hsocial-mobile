@@ -366,6 +366,9 @@ struct SessionDigest: Codable, Hashable, Identifiable {
     /// 子智能体关联字段（与桌面端 `digest.mjs` 协议一致，旧主机不带此字段）。
     var parentSessionId: String? = nil
     var delegateRole: String? = nil
+    /// 跨设备来源与当前实时协作摘要（旧主机不带此字段）。
+    var remoteOrigin: RemoteOriginRef? = nil
+    var activeCollab: ActiveCollabSummary? = nil
 
     var openQuestions: Int { questionCount ?? 0 }
     var needsYou: Bool { !pending.isEmpty || openQuestions > 0 }
@@ -596,6 +599,172 @@ struct QuestionDraft: Equatable {
     }
 }
 
+struct CollabHostRef: Codable, Hashable, Sendable {
+    let hostId: String
+    let hostName: String
+    var platform: String? = nil
+    var headless: Bool? = nil
+
+    var symbolName: String {
+        let key = (platform ?? "").lowercased()
+        if headless == true || key == "linux" { return "server.rack" }
+        if key == "win32" || key == "windows" { return "pc" }
+        if key == "darwin" || key == "macos" || key == "mac" { return "laptopcomputer" }
+        return "desktopcomputer"
+    }
+}
+
+struct CollabTargetRef: Codable, Hashable, Identifiable, Sendable {
+    let sessionId: String
+    let title: String
+    var agentId: String? = nil
+    var hostId: String? = nil
+    var hostName: String? = nil
+
+    var id: String { "\(hostId ?? "local"):\(sessionId)" }
+}
+
+struct CollabMeta: Codable, Hashable, Identifiable, Sendable {
+    let id: String
+    let scope: String          // "device" | "agent"
+    let action: String
+    let direction: String      // "outbound" | "inbound" | "sync"
+    let status: String         // "running" | "done" | "error"
+    let sourceHost: CollabHostRef
+    var targetHost: CollabHostRef? = nil
+    var sourceAgentId: String? = nil
+    var targetAgentId: String? = nil
+    var targetModelId: String? = nil
+    var targetSessionId: String? = nil
+    var targetTitle: String? = nil
+    var role: String? = nil
+    var summary: String? = nil
+    var targets: [CollabTargetRef]? = nil
+    let startedAt: String
+    var finishedAt: String? = nil
+    var durationMs: Double? = nil
+    var error: String? = nil
+    var toolEntryId: String? = nil
+
+    var isDevice: Bool { scope == "device" }
+    var isRunning: Bool { status == "running" }
+    var isError: Bool { status == "error" }
+
+    var isRichAction: Bool {
+        switch action {
+        case "start_session", "send_message", "get_session", "watch_sessions",
+             "stop_session", "archive_session", "send_attachment", "schedule", "connect_provider":
+            return true
+        default:
+            return false
+        }
+    }
+
+    var isSessionAction: Bool {
+        action == "start_session" || action == "send_message" || action == "get_session" || action == "stop_session"
+    }
+
+    var actionLabel: String {
+        let hostLabel = targetHost?.hostName ?? "远端设备"
+        if isError {
+            return isDevice ? "与「\(hostLabel)」协作未完成" : "子智能体协作未完成"
+        }
+        switch action {
+        case "start_session":
+            if isDevice { return isRunning ? "正在向「\(hostLabel)」派发任务" : "已在「\(hostLabel)」执行任务" }
+            return isRunning ? "正在委派子智能体执行" : "子智能体已完成协作"
+        case "send_message":
+            if isDevice { return isRunning ? "正在向「\(hostLabel)」发送协作消息" : "已与「\(hostLabel)」完成消息交互" }
+            return isRunning ? "正在向子智能体发送指令" : "已与子智能体完成接力"
+        case "get_session":
+            if isDevice { return isRunning ? "正在接收「\(hostLabel)」执行结果" : "已接收「\(hostLabel)」执行结果" }
+            return isRunning ? "正在等待子智能体回报" : "已收回子智能体结论"
+        case "watch_sessions":
+            return "已挂载子智能体完成后自动继续"
+        case "stop_session":
+            return isDevice ? "已停止「\(hostLabel)」上的会话" : "已停止子智能体会话"
+        case "archive_session":
+            return isDevice ? "已归档「\(hostLabel)」上的会话" : "已归档子智能体会话"
+        case "send_attachment":
+            return isRunning ? "正在向「\(hostLabel)」跨设备传输文件" : "已传输文件到「\(hostLabel)」"
+        case "schedule":
+            return isRunning ? "正在「\(hostLabel)」配置定时任务" : "已在「\(hostLabel)」同步定时任务"
+        case "connect_provider":
+            return isRunning ? "正在为「\(hostLabel)」配置模型供应商" : "已为「\(hostLabel)」配置模型供应商"
+        case "list_targets":
+            return isRunning ? "正在探测在线配对设备" : "已确认在线配对设备"
+        case "list_agents":
+            return isDevice ? (isRunning ? "正在查询「\(hostLabel)」可用智能体" : "已获取「\(hostLabel)」可用智能体") : "已查看可用智能体"
+        case "list_workspace":
+            return isDevice ? (isRunning ? "正在查看「\(hostLabel)」项目与工具" : "已读取「\(hostLabel)」项目与工具") : "已查看本地工作区"
+        case "list_sessions":
+            return isDevice ? (isRunning ? "正在获取「\(hostLabel)」会话列表" : "已获取「\(hostLabel)」会话列表") : "已查看会话列表"
+        default:
+            return isDevice ? "跨设备协作" : "子智能体协作"
+        }
+    }
+
+    var formattedDuration: String? {
+        guard let ms = durationMs, ms >= 500 else { return nil }
+        if ms < 10_000 { return String(format: "%.1fs", ms / 1000) }
+        let sec = Int((ms / 1000).rounded())
+        if sec < 60 { return "\(sec)s" }
+        return "\(sec / 60)分\(sec % 60)秒"
+    }
+
+    static func shortAgentName(_ agentId: String?) -> String {
+        let key = (agentId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch key {
+        case "codex": return "Codex"
+        case "claude", "claude-code": return "Claude"
+        case "antigravity": return "Antigravity"
+        case "gemini": return "Gemini"
+        case "kimi": return "Kimi"
+        case "opencode": return "OpenCode"
+        case "qwen": return "Qwen"
+        default: return agentId?.isEmpty == false ? String(agentId!.prefix(18)) : "Agent"
+        }
+    }
+}
+
+struct RemoteOriginRef: Codable, Hashable, Sendable {
+    let hostId: String
+    let hostName: String
+    var platform: String? = nil
+    var headless: Bool? = nil
+    var sessionId: String? = nil
+    var sessionTitle: String? = nil
+    var agentId: String? = nil
+    var collabId: String? = nil
+
+    var symbolName: String {
+        CollabHostRef(hostId: hostId, hostName: hostName, platform: platform, headless: headless).symbolName
+    }
+}
+
+struct ActiveCollabSummary: Codable, Hashable, Sendable {
+    let id: String
+    let scope: String
+    let action: String
+    let direction: String
+    var targetHostId: String? = nil
+    var targetHostName: String? = nil
+    var targetPlatform: String? = nil
+    var targetAgentId: String? = nil
+    var targetSessionId: String? = nil
+    var targetTitle: String? = nil
+    var role: String? = nil
+    let startedAt: String
+
+    var liveLine: String {
+        let who = scope == "agent" ? "子智能体" : (targetHostName?.isEmpty == false ? "「\(targetHostName!)」" : "其他设备")
+        if action == "send_attachment" { return "正在向\(who)发送文件" }
+        if action == "list_targets" { return "正在查看在线设备" }
+        let label = role?.isEmpty == false ? role! : (targetTitle?.isEmpty == false ? targetTitle! : "")
+        return "正在与\(who)协作" + (label.isEmpty ? "" : " · \(label)")
+    }
+}
+
 struct SessionEntry: Codable, Hashable, Identifiable {
     let id: String
     struct Attachment: Codable, Hashable, Identifiable { let id, name: String }
@@ -614,6 +783,7 @@ struct SessionEntry: Codable, Hashable, Identifiable {
     let output: String?
     let durationMs: Double?
     let datasetIds: [String]?
+    var collab: CollabMeta? = nil
     var message: String? = nil
     var questions: [AgentQuestion]? = nil
     var answers: [String: JSONValue]? = nil
@@ -685,6 +855,29 @@ struct SessionDetail: Codable, Hashable, Identifiable {
     var parentSessionId: String? = nil
     var delegateRole: String? = nil
     var watch: SessionWatch? = nil
+    var collabs: [CollabMeta]? = nil
+    var remoteOrigin: RemoteOriginRef? = nil
+
+    var activeCollab: ActiveCollabSummary? {
+        guard let list = collabs else { return nil }
+        for item in list.reversed() where item.isRunning {
+            return ActiveCollabSummary(
+                id: item.id,
+                scope: item.scope,
+                action: item.action,
+                direction: item.direction,
+                targetHostId: item.targetHost?.hostId,
+                targetHostName: item.targetHost?.hostName,
+                targetPlatform: item.targetHost?.platform,
+                targetAgentId: item.targetAgentId,
+                targetSessionId: item.targetSessionId,
+                targetTitle: item.targetTitle,
+                role: item.role,
+                startedAt: item.startedAt
+            )
+        }
+        return nil
+    }
 
     struct PlanStep: Identifiable, Hashable {
         let index: Int

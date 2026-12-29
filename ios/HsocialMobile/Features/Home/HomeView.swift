@@ -1046,7 +1046,16 @@ private struct HomeConversationRow: View, Equatable {
                 .accessibilityLabel(childrenExpanded ? "收起 \(descendantCount) 个子智能体" : "展开 \(descendantCount) 个子智能体")
             }
         }
-        .padding(.leading, CGFloat(depth) * 14)
+        .padding(.leading, depth > 0 ? 10 : 0)
+        .overlay(alignment: .leading) {
+            if depth > 0 {
+                Capsule()
+                    .fill(Theme.line)
+                    .frame(width: 1.2)
+                    .padding(.vertical, 4)
+            }
+        }
+        .padding(.leading, CGFloat(max(0, depth - 1)) * 14 + (depth > 0 ? 6 : 0))
         .contextMenu {
             Button(role: .destructive, action: onDelete) {
                 Label("删除对话", systemImage: "trash")

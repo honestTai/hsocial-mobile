@@ -389,7 +389,7 @@ struct RemoteHubView: View {
             }
             tile("Git", "arrow.triangle.branch", gitCount == 0 ? "没有仓库" : "\(gitCount) 个仓库", on: target.usable && gitCount > 0) { git = target }
             let pendingInbox = model.pendingInboxCount(for: target.hostId)
-            tile("互传", "arrow.up.arrow.down", pendingInbox > 0 ? "\(pendingInbox) 个待下载" : "收发文件", dot: pendingInbox > 0, on: target.usable) { inbox = target }
+            tile("互传", "arrow.up.arrow.down", pendingInbox > 0 ? "\(pendingInbox) 个待保存" : "收发文件", dot: pendingInbox > 0, on: target.usable) { inbox = target }
         }
         .surfaceCard(radius: 20, padding: 8)
     }

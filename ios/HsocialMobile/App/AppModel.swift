@@ -720,7 +720,7 @@ final class AppModel {
             guard notify, let self, let rt, self.runtime(rt.id) === rt else { return }
             let count = self.transferReceipts.takeNewIncoming(hostId: rt.id, files: files)
             guard count > 0 else { return }
-            self.showToast(icon: "tray.and.arrow.down", text: "「\(rt.host.name)」有 \(count) 个新文件待下载，可在「文件互传」中查看")
+            self.showToast(icon: "tray.and.arrow.down", text: "「\(rt.host.name)」有 \(count) 个新文件待保存，可在「文件互传」中查看")
         }
         rt.onNotificationEvent = { [weak self, weak rt] prev, next in
             guard let self, let rt else { return }

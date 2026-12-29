@@ -212,8 +212,8 @@ sequenceDiagram
 
 | 方法 | 参数 | 结果与约束 |
 | --- | --- | --- |
-| `transfers.list` | 无 | 协议字段和 `files` 数组，含每项的 `canRemove`。仅本机可见可投递的 `recipients` |
-| `transfers.begin` | `requestId`、`name`、`size`、`mime`、`sha256`，本机可指定 `recipientDeviceId` | 返回 `id`、`offset`、`chunkBytes`、`complete`。请求 ID 为 8 至 96 个字母、数字、下划线或连字符，摘要为 64 位小写十六进制 |
+| `transfers.list` | 无 | 协议字段和 `files` 数组，含每项的 `canRemove`、`incoming` 与 `purpose`（`"inbox"` 或 `"attachment"`）。聊天附件不计入 `incoming` 待保存提醒。仅本机可见可投递的 `recipients` |
+| `transfers.begin` | `requestId`、`name`、`size`、`mime`、`sha256`，可选 `purpose`（`"inbox"` 或 `"attachment"`），本机可指定 `recipientDeviceId`（不可与 `"attachment"` 共用） | 返回 `id`、`offset`、`chunkBytes`、`complete`。请求 ID 为 8 至 96 个字母、数字、下划线或连字符，摘要为 64 位小写十六进制 |
 | `transfers.write` | `id`、`offset`、`data` | 只能从已写入的末尾继续，返回下一块起始 `offset`。每次等待确认后再发下一块 |
 | `transfers.finish` | `id` | 复核长度和 SHA-256 后发布文件并返回元数据。重复完成返回同一结果，摘要错误时删除临时文件 |
 | `transfers.cancel` | `id` | 放弃当前来源的未完成上传，删除临时文件 |
@@ -227,4 +227,4 @@ sequenceDiagram
 
 **权限与容量**　直连以已配对的设备身份隔离，转发以配对电脑和原始手机的组合隔离。主机可管理本机的全部文件，接收手机可读取指定给自己的文件。每次写操作都要求各跳允许写入。每台执行主机最多容纳 256 条、512 MiB，计入未完成文件的声明长度。最多同时开放 12 个未完成上传，每个直接来源最多 3 个。闲置 30 分钟的未完成上传和导出句柄会过期。已完成的收件箱文件保留至删除。
 
-**会话引用**　`finish` 返回 `id`、`name`、`mime`、`size`、`sha256`、`createdAt` 和 `sender`。把最多 6 个不同的收件箱文件 ID 放进 `acp.prompt` 或 `bots.chat` 的 `attachmentIds`。执行主机在运行时重新解析文件并校验可见性与摘要。手机向直连助理派发远程后台任务时，须先经该助理主机向在线目标上传，派发沿用相同路径。已转发的助理不能再把手机附件转发第二跳。Agent 的 `list_attachments` 只枚举本轮文件，`send_attachment` 需用户批准，委派给另一台主机时引用该主机新返回的 ID。
+**会话引用**　`finish` 返回 `id`、`name`、`mime`、`size`、`sha256`、`createdAt`、`sender` 和 `purpose`。对话与助理上传附件时携带 `purpose: "attachment"`，不计入 `welcome.inbox` 或 `transfers:changed` 的新文件提醒。把最多 6 个不同的文件 ID 放进 `acp.prompt` 或 `bots.chat` 的 `attachmentIds`。执行主机在运行时重新解析文件并校验可见性与摘要。手机向直连助理派发远程后台任务时，须先经该助理主机向在线目标上传，派发沿用相同路径。已转发的助理不能再把手机附件转发第二跳。Agent 的 `list_attachments` 只枚举本轮文件，`send_attachment` 需用户批准，委派给另一台主机时引用该主机新返回的 ID（转发自动标记为 `purpose: "attachment"`）。
