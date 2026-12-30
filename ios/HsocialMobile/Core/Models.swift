@@ -369,6 +369,9 @@ struct SessionDigest: Codable, Hashable, Identifiable {
     /// 跨设备来源与当前实时协作摘要（旧主机不带此字段）。
     var remoteOrigin: RemoteOriginRef? = nil
     var activeCollab: ActiveCollabSummary? = nil
+    var archived: Bool? = nil
+    var failed: Bool? = nil
+    var pendingCount: Int? = nil
 
     var openQuestions: Int { questionCount ?? 0 }
     var needsYou: Bool { !pending.isEmpty || openQuestions > 0 }
@@ -645,6 +648,10 @@ struct CollabMeta: Codable, Hashable, Identifiable, Sendable {
     var durationMs: Double? = nil
     var error: String? = nil
     var toolEntryId: String? = nil
+    var native: Bool? = nil
+    var dispatchAccepted: Bool? = nil
+    var targetStatus: String? = nil
+    var targetEffort: String? = nil
 
     var isDevice: Bool { scope == "device" }
     var isRunning: Bool { status == "running" }
@@ -855,6 +862,8 @@ struct SessionDetail: Codable, Hashable, Identifiable {
     var parentSessionId: String? = nil
     var delegateRole: String? = nil
     var watch: SessionWatch? = nil
+    var pinned: Bool? = nil
+    var archived: Bool? = nil
     var collabs: [CollabMeta]? = nil
     var remoteOrigin: RemoteOriginRef? = nil
 
@@ -1045,6 +1054,7 @@ struct MeshPeerInfo: Codable, Hashable, Identifiable {
     let routineCount: Double?
     /// 这台手机可以自己直接连上它时，对方的公钥和地址。
     var direct: DirectRoute? = nil
+    var deviceId: String? = nil
 
     struct DirectRoute: Codable, Hashable {
         let hostStatic: String
@@ -2152,3 +2162,28 @@ struct ScheduleVisualDraft: Equatable {
         return out.isEmpty ? nil : out
     }
 }
+
+// Display order only. The model's advertised efforts determine which stops are available.
+let canonicalEffortOrder = ["auto", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+
+private let effortCatalog: [String: (label: String, description: String)] = [
+    "auto": ("自动", "使用当前模型的默认思考强度"),
+    "none": ("关闭", "关闭显式推理，最快响应"),
+    "on": ("开启", "开启显式推理"),
+    "minimal": ("极低", "极轻量推理，适合简单问答"),
+    "low": ("低", "轻度推理，响应迅速"),
+    "medium": ("中", "速度与推理深度均衡，适合日常任务"),
+    "high": ("高", "更深层次的推理分析，适合复杂问题"),
+    "xhigh": ("超高", "超高推理深度，适合高难度重构与排错"),
+    "max": ("极高", "最大单轮推理深度，攻克最复杂问题"),
+    "ultra": ("极限", "极限推理并支持自动拆解委派子任务"),
+    "persistent": ("持久深思 ∞", "持续自主推进复杂长任务，自动测试、自检与休眠等待直至完成"),
+]
+
+private func effortKey(_ effort: String) -> String {
+    let key = effort.lowercased()
+    return ["extra": "xhigh", "off": "none"][key] ?? key
+}
+
+func effortDisplay(_ effort: String) -> String { effortCatalog[effortKey(effort)]?.label ?? effort }
+func effortDescription(_ effort: String) -> String { effortCatalog[effortKey(effort)]?.description ?? "" }

@@ -16,6 +16,8 @@ struct SessionSubagentBar: View {
     var onJumpToRemoteOrigin: (() -> Void)? = nil
     var remoteLinkedSessions: [RemoteLinkedSession] = []
     var onOpenRemoteSession: ((String, String?, String) -> Void)? = nil
+    var workflowNodeCount: Int = 0
+    var onOpenWorkflow: (() -> Void)? = nil
     let canReportToParent: Bool
     let reportingToParent: Bool
     let onOpenSession: (String) -> Void
@@ -57,7 +59,7 @@ struct SessionSubagentBar: View {
     }
 
     var body: some View {
-        if parentSession != nil || remoteOrigin != nil || !childSessions.isEmpty || !remoteLinkedSessions.isEmpty {
+        if parentSession != nil || remoteOrigin != nil || !childSessions.isEmpty || !remoteLinkedSessions.isEmpty || workflowNodeCount > 0 {
             VStack(alignment: .leading, spacing: 7) {
                 if parentSession == nil, let origin = remoteOrigin {
                     remoteOriginRow(origin)
@@ -71,6 +73,32 @@ struct SessionSubagentBar: View {
                     childSummaryHeader
                     if shouldShowInlineStrip {
                         compactChildStrip
+                    }
+                } else if workflowNodeCount > 0, let onOpenWorkflow {
+                    HStack(spacing: 7) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Theme.link)
+                        Text("协作拓扑 · \(workflowNodeCount) 节点")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        Spacer(minLength: 4)
+                        Button {
+                            Haptics.tap()
+                            onOpenWorkflow()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "point.3.connected.trianglepath.dotted")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("查看拓扑")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 9)
+                            .frame(height: 25)
+                            .background(Theme.subtle, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
 
@@ -325,6 +353,25 @@ struct SessionSubagentBar: View {
                 }
 
                 Spacer(minLength: 4)
+
+                if let onOpenWorkflow {
+                    Button {
+                        Haptics.tap()
+                        onOpenWorkflow()
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("拓扑")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(Theme.subtle, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 Text("全部")
                     .font(.system(size: 11.5, weight: .medium))

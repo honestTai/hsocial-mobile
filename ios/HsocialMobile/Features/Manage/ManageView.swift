@@ -221,15 +221,20 @@ private struct ToolsPage: View {
     @State private var includeHidden = false
     @State private var tab = 0 // 0=我的MCP 1=Agent分配 2=快捷接入 3=技能 4=内置
     @State private var ownerFilter = "all"
+    @State private var authFilter = "all" // all | oauth | instant | api_key
+    @State private var categoryFilter = "all"
     @State private var selectedAgentId = ""
     @State private var query = ""
     @State private var editingV2: McpV2InstanceView?
+    @State private var syncingV2: McpV2InstanceView?
     @State private var editingLegacy: ManagedPlugin?
     @State private var adding = false
     @State private var reading: ManagedTools.Skill?
     @State private var keyTemplate: McpV2Template?
     @State private var keyDrafts: [String: String] = [:]
     @State private var relinkPending: McpV2Migration.PendingRow?
+    @State private var remoteOAuthURL: URL?
+    @State private var remoteOAuthReceiver: OAuthLoopbackServer?
 
     private var installedAgents: [AgentInfo] {
         client.target.flatMap { client.model.agentsResponse(hostId: $0.hostId, viaHostId: $0.viaHostId)?.installed } ?? []
@@ -332,8 +337,28 @@ private struct ToolsPage: View {
                 item: item,
                 agentCapabilities: data?.v2?.agentCapabilities ?? [],
                 projects: data?.projects ?? [],
-                path: $path
+                path: $path,
+                onRequestSync: { targetItem in
+                    editingV2 = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { syncingV2 = targetItem }
+                }
             )
+        }
+        .sheet(item: $syncingV2) { item in
+            McpSyncSheet(client: client, item: item) { targetHostId, targetInstId in
+                await runRemoteOAuthForPeer(targetHostId: targetHostId, targetInstanceId: targetInstId)
+            }
+            .presentationDetents([.large])
+        }
+        .sheet(isPresented: Binding(get: { remoteOAuthURL != nil }, set: { if !$0 { remoteOAuthReceiver?.cancel(); remoteOAuthReceiver = nil; remoteOAuthURL = nil } })) {
+            if let url = remoteOAuthURL {
+                SafariOAuthSheet(url: url) {
+                    remoteOAuthReceiver?.cancel()
+                    remoteOAuthReceiver = nil
+                    remoteOAuthURL = nil
+                }
+                .ignoresSafeArea()
+            }
         }
         .sheet(item: $editingLegacy, onDismiss: { Task { await reload() } }) { McpSheet(client: client, plugin: $0) }
         .sheet(isPresented: $adding, onDismiss: { Task { await reload() } }) {
@@ -541,21 +566,37 @@ private struct ToolsPage: View {
                         .disabled(!item.actions.canToggle)
                         .padding(.trailing, 10)
                     }
-                    if item.owner == "agent" && item.actions.canShare && item.isEnabled && client.canEdit {
+                    if (item.owner == "agent" && item.actions.canShare && item.isEnabled && client.canEdit)
+                        || (item.transport != "builtin" && client.model.controlTargets.contains { $0.hostId != client.hostId && $0.usable }) {
                         HStack(spacing: 8) {
                             Spacer()
-                            BusyButton(
-                                client: client,
-                                key: "share-\(item.id)",
-                                title: item.policy.shareWithOtherAgents ? "已跨 Agent 共享" : "共享给其他 Agent",
-                                solid: !item.policy.shareWithOtherAgents
-                            ) {
-                                let nextShare = !item.policy.shareWithOtherAgents
-                                await callV2Write("share-\(item.id)", "mcp.setShare", [
-                                    "instanceId": .string(item.id),
-                                    "shareWithOtherAgents": .bool(nextShare),
-                                    "expectedRevision": .number(Double(item.policy.revision)),
-                                ], done: nextShare ? "已共享给其他 Agent" : "已停止共享，保持原 Agent 自用")
+                            if item.transport != "builtin",
+                               client.model.controlTargets.contains(where: { $0.hostId != client.hostId && $0.usable }) {
+                                Button {
+                                    Haptics.tap()
+                                    syncingV2 = item
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 11))
+                                        Text("同步")
+                                    }
+                                }
+                                .buttonStyle(QuietButtonStyle(height: 30, radius: 9))
+                            }
+                            if item.owner == "agent" && item.actions.canShare && item.isEnabled && client.canEdit {
+                                BusyButton(
+                                    client: client,
+                                    key: "share-\(item.id)",
+                                    title: item.policy.shareWithOtherAgents ? "已跨 Agent 共享" : "共享给其他 Agent",
+                                    solid: !item.policy.shareWithOtherAgents
+                                ) {
+                                    let nextShare = !item.policy.shareWithOtherAgents
+                                    await callV2Write("share-\(item.id)", "mcp.setShare", [
+                                        "instanceId": .string(item.id),
+                                        "shareWithOtherAgents": .bool(nextShare),
+                                        "expectedRevision": .number(Double(item.policy.revision)),
+                                    ], done: nextShare ? "已共享给其他 Agent" : "已停止共享，保持原 Agent 自用")
+                                }
                             }
                         }
                         .padding(.horizontal, 14)
@@ -647,48 +688,219 @@ private struct ToolsPage: View {
         }
     }
 
+    private func runRemoteOAuthForPeer(targetHostId: String, targetInstanceId: String) async {
+        let targetClient = ManageClient(model: client.model, hostId: targetHostId)
+        let receiver = OAuthLoopbackServer()
+        remoteOAuthReceiver = receiver
+        do {
+            let inst: McpV2InstanceView = try await targetClient.call("mcp.get", ["instanceId": .string(targetInstanceId)])
+            let redirectUri = try await receiver.start(path: "/oauth/callback")
+            let started = try await targetClient.beginMcpOAuth(
+                instanceId: targetInstanceId,
+                expectedRevision: inst.policy.revision,
+                redirectUri: redirectUri
+            )
+            if started.status == "authorized" || started.status == "no_auth_required" {
+                receiver.cancel()
+                remoteOAuthReceiver = nil
+                client.model.showToast(icon: "checkmark.circle.fill", text: "目标设备无需额外授权")
+                return
+            }
+            guard let url = started.url, let flowId = started.flowId else {
+                throw RemoteError(code: "invalid_oauth", message: "未获得有效授权地址")
+            }
+            try receiver.bindAuthorizationURL(url)
+            remoteOAuthURL = url
+            let payload = try await receiver.waitForCallback()
+            remoteOAuthURL = nil
+            remoteOAuthReceiver = nil
+            if let err = payload.error {
+                throw RemoteError(code: err, message: payload.errorDescription ?? "授权已取消")
+            }
+            guard let state = payload.state else {
+                throw RemoteError(code: "invalid_oauth", message: "回调缺少 state")
+            }
+            _ = try await targetClient.finishMcpOAuth(
+                instanceId: targetInstanceId,
+                expectedRevision: inst.policy.revision,
+                flowId: flowId,
+                state: state,
+                code: payload.code
+            )
+            Haptics.success()
+            client.model.showToast(icon: "checkmark.circle.fill", text: "已为「\(targetClient.target?.name ?? targetHostId)」完成 OAuth 授权")
+        } catch {
+            remoteOAuthURL = nil
+            remoteOAuthReceiver?.cancel()
+            remoteOAuthReceiver = nil
+            if !(error is CancellationError) {
+                client.model.showToast(icon: "exclamationmark.triangle.fill", text: ManageClient.explain(error), isError: true)
+            }
+        }
+    }
+
     @ViewBuilder private func v2QuickConnectSection(_ snap: McpV2Snapshot, _ q: String) -> some View {
-        let templates = snap.catalog.filter { tpl in
+        let sortedCategories = (snap.categories ?? []).sorted { $0.order < $1.order }
+        let queryMatched = snap.catalog.filter { tpl in
             q.isEmpty
                 || tpl.name.localizedCaseInsensitiveContains(q)
                 || (tpl.enName?.localizedCaseInsensitiveContains(q) == true)
                 || (tpl.description?.localizedCaseInsensitiveContains(q) == true)
                 || (tpl.author?.localizedCaseInsensitiveContains(q) == true)
+                || (tpl.category?.localizedCaseInsensitiveContains(q) == true)
         }
-        CardSection(title: "快捷接入常用 MCP (\(templates.count))", note: "本机已装过的服务会直接跳去管理或共享，绝不重复安装。") {
-            if templates.isEmpty { EmptyRow(icon: "magnifyingglass", text: "没有匹配的快捷接入模板") }
-            ForEach(Array(templates.enumerated()), id: \.element.id) { idx, tpl in
-                if idx > 0 { RowDivider(inset: 74) }
-                let existing = tpl.matchingInstances(in: snap.items)
-                let primary = existing.first
-                CardRow(
-                    title: tpl.name,
-                    detail: tpl.description,
-                    chip: primary != nil
-                        ? StatusChip(text: primary?.sourceAgentsSummary.map { "\($0) 已有" } ?? "本机已有", tone: .good, icon: "checkmark")
-                        : (!tpl.requiredEnvKeys.isEmpty ? StatusChip(text: "需要密钥", icon: "key.fill") : nil)
-                ) {
-                    BrandTile(id: tpl.id, name: tpl.name, size: 46)
-                } trail: {
-                    if let primary {
-                        Button("管理") { Haptics.tap(); editingV2 = primary }
-                            .buttonStyle(QuietButtonStyle(height: 32, radius: 9))
-                    } else if tpl.trusted {
-                        BusyButton(client: client, key: "tpl-\(tpl.id)", title: tpl.requiredEnvKeys.isEmpty ? "接入" : "填 Key") {
-                            if !tpl.requiredEnvKeys.isEmpty {
-                                keyDrafts = Dictionary(uniqueKeysWithValues: tpl.requiredEnvKeys.map { ($0, "") })
-                                keyTemplate = tpl
-                            } else {
-                                await callV2Write("tpl-\(tpl.id)", "mcp.add", [
-                                    "catalogId": .string(tpl.id),
-                                    "confirm": .bool(true),
-                                ], done: "已接入 \(tpl.name)")
-                            }
+        let trustedAll = queryMatched.filter(\.trusted)
+        let communityAll = queryMatched.filter { !$0.trusted }
+
+        let authFilteredTrusted = authFilter == "all" ? trustedAll : trustedAll.filter { $0.authGroup == authFilter }
+        let finalTrusted = categoryFilter == "all"
+            ? authFilteredTrusted
+            : authFilteredTrusted.filter { ($0.category ?? "other") == categoryFilter }
+
+        let finalCommunity = communityAll.filter { tpl in
+            (authFilter == "all" || tpl.authGroup == authFilter)
+                && (categoryFilter == "all" || (tpl.category ?? "other") == categoryFilter)
+        }
+
+        let oauthCount = trustedAll.filter { $0.authGroup == "oauth" }.count
+        let instantCount = trustedAll.filter { $0.authGroup == "instant" }.count
+        let keyCount = trustedAll.filter { $0.authGroup == "api_key" }.count
+
+        // Auth-mode filter pills
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach([
+                    ("all", "全部 (\(trustedAll.count))"),
+                    ("oauth", "OAuth 授权 (\(oauthCount))"),
+                    ("instant", "即装即用 (\(instantCount))"),
+                    ("api_key", "需 API Key (\(keyCount))"),
+                ], id: \.0) { id, label in
+                    let on = authFilter == id
+                    Button(label) { Haptics.select(); authFilter = id }
+                        .font(.system(size: 13, weight: on ? .semibold : .medium))
+                        .foregroundStyle(on ? Theme.onInkFill : Theme.ink2)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(on ? Theme.inkFill : Theme.card, in: Capsule())
+                        .overlay(Capsule().stroke(on ? Color.clear : Theme.line, lineWidth: 0.5))
+                }
+            }
+        }
+
+        // Category filter pills (46-entry categorized catalog)
+        if !sortedCategories.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    let allCatOn = categoryFilter == "all"
+                    Button("全部分类") { Haptics.select(); categoryFilter = "all" }
+                        .font(.system(size: 12, weight: allCatOn ? .semibold : .medium))
+                        .foregroundStyle(allCatOn ? Theme.ink : Theme.ink3)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(allCatOn ? Theme.primaryFill : Theme.subtle, in: Capsule())
+
+                    ForEach(sortedCategories) { cat in
+                        let cnt = authFilteredTrusted.filter { ($0.category ?? "other") == cat.id }.count
+                        if cnt > 0 {
+                            let on = categoryFilter == cat.id
+                            Button("\(cat.name) \(cnt)") { Haptics.select(); categoryFilter = on ? "all" : cat.id }
+                                .font(.system(size: 12, weight: on ? .semibold : .medium))
+                                .foregroundStyle(on ? Theme.onInkFill : Theme.ink2)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(on ? Theme.inkFill : Theme.subtle, in: Capsule())
                         }
-                    } else {
-                        StatusChip(text: "仅本机")
                     }
                 }
+            }
+        }
+
+        // Google 13-Service Spotlight Card
+        if (authFilter == "all" || authFilter == "oauth") && (categoryFilter == "all" || categoryFilter == "workspace") {
+            CardSection {
+                Button {
+                    Haptics.tap()
+                    path.append(.manage(hostId: client.hostId, page: .google))
+                } label: {
+                    CardRow(
+                        title: "Google 13 项办公与媒体套件",
+                        detail: "Gmail、日历、云盘、文档、Forms、Meet、Classroom、YouTube 一键增量 OAuth 授权",
+                        chip: StatusChip(text: "OAuth 2.1 · 官方套件", tone: .good)
+                    ) {
+                        IconTile(systemName: "envelope.badge.shield.half.filled", color: Color(light: 0x1A73E8, dark: 0x669DF6), size: 46)
+                    } trail: { Chevron() }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+
+        CardSection(title: "官方与精选目录 (\(finalTrusted.count))", note: "本机已装过的服务会直接跳去管理或共享，绝不重复安装。") {
+            if finalTrusted.isEmpty { EmptyRow(icon: "magnifyingglass", text: "没有匹配的官方 MCP 模板") }
+            ForEach(Array(finalTrusted.enumerated()), id: \.element.id) { idx, tpl in
+                if idx > 0 { RowDivider(inset: 74) }
+                templateCatalogRow(tpl, snap: snap)
+            }
+        }
+
+        if !finalCommunity.isEmpty {
+            CardSection(title: "社区目录 (\(finalCommunity.count))", note: "社区 MCP 需确认来源可信，建议在电脑端核查配置后安装。") {
+                ForEach(Array(finalCommunity.enumerated()), id: \.element.id) { idx, tpl in
+                    if idx > 0 { RowDivider(inset: 74) }
+                    templateCatalogRow(tpl, snap: snap)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func templateCatalogRow(_ tpl: McpV2Template, snap: McpV2Snapshot) -> some View {
+        let existing = tpl.matchingInstances(in: snap.items)
+        let primary = existing.first
+        let chip: StatusChip? = {
+            if let primary {
+                return StatusChip(text: primary.sourceAgentsSummary.map { "\($0) 已有" } ?? "本机已有", tone: .good, icon: "checkmark")
+            }
+            if tpl.authGroup == "oauth" {
+                return StatusChip(text: tpl.requiresCustomClient == true ? "OAuth（需自建 Client）" : "OAuth 2.1", tone: .neutral, icon: "globe")
+            }
+            if !tpl.requiredEnvKeys.isEmpty || tpl.authGroup == "api_key" {
+                return StatusChip(text: "需要密钥", icon: "key.fill")
+            }
+            return StatusChip(text: "即装即用")
+        }()
+
+        CardRow(
+            title: tpl.name,
+            detail: tpl.description,
+            chip: chip
+        ) {
+            BrandTile(id: tpl.id, name: tpl.name, size: 46)
+        } trail: {
+            if let primary {
+                Button("管理") { Haptics.tap(); editingV2 = primary }
+                    .buttonStyle(QuietButtonStyle(height: 32, radius: 9))
+            } else if tpl.trusted {
+                BusyButton(
+                    client: client,
+                    key: "tpl-\(tpl.id)",
+                    title: tpl.authGroup == "oauth" ? "接入授权" : (!tpl.requiredEnvKeys.isEmpty ? "填 Key" : "接入"),
+                    solid: tpl.authGroup == "oauth"
+                ) {
+                    if !tpl.requiredEnvKeys.isEmpty {
+                        keyDrafts = Dictionary(uniqueKeysWithValues: tpl.requiredEnvKeys.map { ($0, "") })
+                        keyTemplate = tpl
+                    } else {
+                        await callV2Write("tpl-\(tpl.id)", "mcp.add", [
+                            "catalogId": .string(tpl.id),
+                            "confirm": .bool(true),
+                        ], done: tpl.authGroup == "oauth" ? "已接入 \(tpl.name)，请在详情页完成 OAuth 授权" : "已接入 \(tpl.name)")
+                        if tpl.authGroup == "oauth",
+                           let added = data?.v2?.items.first(where: { $0.catalogId == tpl.id || $0.definitionId == tpl.id }) {
+                            editingV2 = added
+                        }
+                    }
+                }
+            } else {
+                StatusChip(text: "仅本机")
             }
         }
     }
@@ -827,16 +1039,26 @@ private struct ToolsPage: View {
 
 private struct McpV2Sheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     let client: ManageClient
     @State var item: McpV2InstanceView
     let agentCapabilities: [McpV2AgentCapability]
     let projects: [ManagedProjects.Project]
     @Binding var path: [AppRoute]
+    var onRequestSync: ((McpV2InstanceView) -> Void)? = nil
 
     @State private var secretDrafts: [String: String] = [:]
     @State private var newKey = ""
     @State private var newValue = ""
+    @State private var toolQuery = ""
     @State private var removing: McpV2InstanceView?
+    @State private var oauthURL: URL?
+    @State private var oauthReceiver: OAuthLoopbackServer?
+    @State private var oauthFlowId: String?
+    @State private var oauthBusy = false
+    @State private var showCustomOAuth = false
+    @State private var customClientId = ""
+    @State private var customClientSecret = ""
 
     private var installedAgents: [AgentInfo] {
         client.target.flatMap { client.model.agentsResponse(hostId: $0.hostId, viaHostId: $0.viaHostId)?.installed } ?? []
@@ -901,18 +1123,52 @@ private struct McpV2Sheet: View {
                             Text(err).font(.system(size: 13)).foregroundStyle(Theme.attentionText)
                         }
                         if item.actions.canCheck {
-                            Button { Task { await check() } } label: {
-                                HStack(spacing: 8) {
-                                    if client.busy == "check" { ProgressView().controlSize(.small) }
-                                    Text("手动检查连接与工具")
-                                }.frame(maxWidth: .infinity)
+                            HStack(spacing: 8) {
+                                Button { Task { await check() } } label: {
+                                    HStack(spacing: 8) {
+                                        if client.busy == "check" { ProgressView().controlSize(.small) }
+                                        Text("手动检查连接与工具")
+                                    }.frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(SecondaryRingButtonStyle())
+                                .disabled(client.busy != nil || client.target?.canConfirmWrites != true)
+
+                                if item.transport != "builtin", let onRequestSync,
+                                   client.model.controlTargets.contains(where: { $0.hostId != client.hostId && $0.usable }) {
+                                    Button {
+                                        Haptics.tap()
+                                        onRequestSync(item)
+                                    } label: {
+                                        Label("跨机同步", systemImage: "laptopcomputer.and.iphone")
+                                    }
+                                    .buttonStyle(SecondaryRingButtonStyle())
+                                }
                             }
-                            .buttonStyle(SecondaryRingButtonStyle())
-                            .disabled(client.busy != nil || client.target?.canConfirmWrites != true)
+                        }
+
+                        if let docs = item.docsUrl, let docsURL = URL(string: docs), docsURL.scheme == "https" {
+                            Button {
+                                Haptics.tap()
+                                openURL(docsURL)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "book").font(.system(size: 12))
+                                    Text("查看官方接入文档")
+                                    Image(systemName: "arrow.up.right").font(.system(size: 10.5))
+                                }
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Theme.link)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .surfaceCard(radius: 20, padding: 16)
+
+                    // Native MCP OAuth 2.1 Card (v0.8.1)
+                    if item.actions.canOAuth || item.authMode == "oauth" || item.oauth?.supported == true {
+                        oauthSection
+                    }
 
                     // Mode & Sharing
                     CardSection(title: "运行模式与共享") {
@@ -1121,11 +1377,30 @@ private struct McpV2Sheet: View {
                     if !item.health.tools.isEmpty {
                         let disabledSet = Set(item.policy.disabledTools)
                         let hasHub = item.bindings.contains { $0.mode == "managed" }
+                        let tq = toolQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let shownTools = tq.isEmpty
+                            ? item.health.tools
+                            : item.health.tools.filter { $0.name.localizedCaseInsensitiveContains(tq) || ($0.description?.localizedCaseInsensitiveContains(tq) == true) }
                         CardSection(
                             title: "工具权限 (\(item.health.tools.count - disabledSet.count)/\(item.health.tools.count))",
                             note: hasHub ? nil : "当前由 Agent 原生直连，切换为 hsocial 托管或共享给其他 Agent 时工具禁用才生效。"
                         ) {
-                            ForEach(Array(item.health.tools.enumerated()), id: \.offset) { idx, tool in
+                            if item.health.tools.count > 6 {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(Theme.ink3)
+                                    TextField("筛选工具名…", text: $toolQuery)
+                                        .font(.system(size: 14))
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                RowDivider(inset: 14)
+                            }
+                            ForEach(Array(shownTools.enumerated()), id: \.offset) { idx, tool in
                                 if idx > 0 { RowDivider(inset: 14) }
                                 let on = !disabledSet.contains(tool.name)
                                 CardRow(title: tool.name, detail: tool.description) { EmptyView() } trail: {
@@ -1180,7 +1455,195 @@ private struct McpV2Sheet: View {
                     ])
                 }) { dismiss() }
             }
+            .sheet(isPresented: Binding(get: { oauthURL != nil }, set: { if !$0 { cancelLocalOAuth() } })) {
+                if let url = oauthURL {
+                    SafariOAuthSheet(url: url) {
+                        cancelLocalOAuth()
+                    }
+                    .ignoresSafeArea()
+                }
+            }
+            .onDisappear {
+                cancelLocalOAuth()
+            }
         }
+    }
+
+    @ViewBuilder
+    private var oauthSection: some View {
+        let state = item.oauth?.state ?? "none"
+        let headline: String = {
+            switch state {
+            case "connected": return "已通过 OAuth 2.1 授权"
+            case "signing_in": return "正在等待浏览器完成授权…"
+            case "refreshing": return "正在刷新 OAuth 令牌…"
+            case "expired": return "OAuth 授权已过期"
+            default: return "OAuth 2.1 账号授权"
+            }
+        }()
+
+        CardSection(
+            title: "OAuth 2.1 授权",
+            note: "在手机浏览器中登录官方账号，令牌仅加密保存在「\(client.target?.name ?? "电脑")」的 0600 私有目录，已勾选的智能体均可共享调用。"
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    IconTile(
+                        systemName: state == "connected" ? "checkmark.shield.fill" : "globe",
+                        color: state == "connected" ? Theme.ok : Theme.link,
+                        size: 36
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(headline).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.ink)
+                        if let exp = item.oauth?.expiresAt, !exp.isEmpty, state == "connected" {
+                            Text("令牌有效 · 自动续期").font(.system(size: 12)).foregroundStyle(Theme.ink3)
+                        }
+                    }
+                    Spacer()
+                }
+
+                if client.canEdit {
+                    if state == "connected" {
+                        HStack(spacing: 8) {
+                            Button {
+                                Task { await startMcpOAuth(force: true) }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if oauthBusy { ProgressView().controlSize(.mini) }
+                                    Text("重新授权")
+                                }.frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(SecondaryRingButtonStyle())
+                            .disabled(oauthBusy || client.busy != nil)
+
+                            Button {
+                                Task {
+                                    await client.run("oauth-out", done: "已断开 OAuth 授权") {
+                                        _ = try await client.signOutMcpOAuth(instanceId: item.id, expectedRevision: item.policy.revision)
+                                        item = try await client.call("mcp.get", ["instanceId": .string(item.id)])
+                                    }
+                                }
+                            } label: {
+                                Text("断开授权").foregroundStyle(Theme.danger).frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(SecondaryRingButtonStyle())
+                            .disabled(oauthBusy || client.busy != nil)
+                        }
+                    } else if state == "signing_in" {
+                        Button("取消等待授权") {
+                            Task {
+                                let fid = oauthFlowId ?? item.oauth?.flowId ?? ""
+                                cancelLocalOAuth()
+                                if !fid.isEmpty {
+                                    _ = try? await client.cancelMcpOAuth(instanceId: item.id, flowId: fid)
+                                    if let next: McpV2InstanceView = try? await client.call("mcp.get", ["instanceId": .string(item.id)]) {
+                                        item = next
+                                    }
+                                }
+                            }
+                        }
+                        .buttonStyle(SecondaryRingButtonStyle())
+                    } else {
+                        Button {
+                            Task { await startMcpOAuth(force: false) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if oauthBusy { ProgressView().controlSize(.mini).tint(Theme.onInkFill) }
+                                else { Image(systemName: "arrow.up.right.square").font(.system(size: 12.5)) }
+                                Text("代办浏览器 OAuth 授权")
+                            }.frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(InkButtonStyle())
+                        .disabled(oauthBusy || client.busy != nil)
+
+                        DisclosureGroup("自定义 OAuth Client（可选）", isExpanded: $showCustomOAuth) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                TextField("Client ID", text: $customClientId)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .inputField()
+                                SecureField("Client Secret（可选）", text: $customClientSecret)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .inputField()
+                            }
+                            .padding(.top, 8)
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.ink2)
+                    }
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private func cancelLocalOAuth() {
+        oauthReceiver?.cancel()
+        oauthReceiver = nil
+        oauthURL = nil
+        oauthBusy = false
+    }
+
+    private func startMcpOAuth(force: Bool) async {
+        guard !oauthBusy else { return }
+        oauthBusy = true
+        let receiver = OAuthLoopbackServer()
+        oauthReceiver = receiver
+        do {
+            let redirectUri = try await receiver.start(path: "/oauth/callback")
+            let cid = customClientId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let csec = customClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+            let started = try await client.beginMcpOAuth(
+                instanceId: item.id,
+                expectedRevision: item.policy.revision,
+                redirectUri: redirectUri,
+                clientId: cid.isEmpty ? nil : cid,
+                clientSecret: csec.isEmpty ? nil : csec,
+                force: force
+            )
+            if started.status == "authorized" || started.status == "no_auth_required" {
+                receiver.cancel()
+                oauthReceiver = nil
+                item = try await client.call("mcp.get", ["instanceId": .string(item.id)])
+                client.model.showToast(icon: "checkmark.circle.fill", text: "OAuth 已就绪")
+                oauthBusy = false
+                return
+            }
+            guard let url = started.url, let flowId = started.flowId else {
+                throw RemoteError(code: "invalid_oauth", message: "未获得有效授权地址")
+            }
+            oauthFlowId = flowId
+            try receiver.bindAuthorizationURL(url)
+            oauthURL = url
+            let payload = try await receiver.waitForCallback()
+            oauthURL = nil
+            oauthReceiver = nil
+            if let err = payload.error {
+                throw RemoteError(code: err, message: payload.errorDescription ?? "授权已取消")
+            }
+            guard let state = payload.state else {
+                throw RemoteError(code: "invalid_oauth", message: "回调缺少 state")
+            }
+            _ = try await client.finishMcpOAuth(
+                instanceId: item.id,
+                expectedRevision: item.policy.revision,
+                flowId: flowId,
+                state: state,
+                code: payload.code
+            )
+            item = try await client.call("mcp.get", ["instanceId": .string(item.id)])
+            Haptics.success()
+            client.model.showToast(icon: "checkmark.circle.fill", text: "\(item.name) OAuth 授权成功")
+        } catch {
+            oauthURL = nil
+            oauthReceiver?.cancel()
+            oauthReceiver = nil
+            if !(error is CancellationError) {
+                client.model.showToast(icon: "exclamationmark.triangle.fill", text: ManageClient.explain(error), isError: true)
+            }
+        }
+        oauthBusy = false
     }
 }
 
@@ -1653,7 +2116,9 @@ private struct MarketPage: View {
                             return nil
                         }()
                         CardRow(title: p.name, detail: p.description, chip: verChip) {
-                            IconTile(systemName: WorkspaceAppHostProtocol.sfSymbol(for: desc?.sidebar?.icon), color: Theme.orange, size: 48)
+                            RemoteMarketIconView(url: p.safeIconURL, size: 48) {
+                                IconTile(systemName: WorkspaceAppHostProtocol.sfSymbol(for: desc?.sidebar?.icon), color: Theme.orange, size: 48)
+                            }
                         } trail: {
                             workspaceAppControl(p, descriptor: desc)
                         }
@@ -1673,7 +2138,11 @@ private struct MarketPage: View {
                             }
                             return nil
                         }()
-                        CardRow(title: p.name, detail: p.description, chip: verChip) { BrandTile(id: p.id, name: p.name, size: 48) } trail: { platformControl(p) }
+                        CardRow(title: p.name, detail: p.description, chip: verChip) {
+                            RemoteMarketIconView(url: p.safeIconURL, size: 48) {
+                                BrandTile(id: p.id, name: p.name, size: 48)
+                            }
+                        } trail: { platformControl(p) }
                     }
                 }
             }

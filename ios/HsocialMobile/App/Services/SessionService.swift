@@ -291,3 +291,153 @@ extension AppModel {
         }
     }
 }
+
+// MARK: - Session workflow and delegation
+
+struct DelegateSubAgentsResult {
+    var created: [SessionDetail] = []
+    var failedCount = 0
+    var firstError: String?
+    /// If a prompt was not acknowledged, an active or unverifiable session must be retained.
+    var unconfirmedSessionIds: [String] = []
+}
+
+extension AppModel {
+    func workflowGraph(hostId: String, viaHostId: String? = nil, session: SessionDetail,
+                       parentRunning: Bool? = nil) -> WorkflowGraphSnapshot {
+        // A literal desktop-only “local” placeholder cannot grant control of a host on iOS.
+        var ctx = CollabHostContext(executionHostId: hostId, localHost: WorkflowHost(hostId: "local", online: false))
+        for target in controlTargets {
+            var transport = target.transportLabel
+            if let ms = target.latencyMs, ms > 0 { transport += " \(ms)ms" }
+            let deviceId = runtime(target.hostId).map { NoiseHandshake.deviceId(for: $0.host.hostStatic) }
+                ?? target.viaHostId.flatMap { runtime($0)?.meshPeers.first { $0.hostId == target.hostId }?.deviceId }
+            ctx.remotePeers.append(WorkflowHost(hostId: target.hostId, deviceId: deviceId, name: target.name, platform: target.platform,
+                headless: target.headless, transportLabel: transport, online: target.usable, grant: target.ceiling))
+            ctx.peerSessionsByHost[target.hostId] = sessions(hostId: target.hostId, viaHostId: target.viaHostId)
+        }
+        let route = viaHostId ?? targetInfo(hostId: hostId, viaHostId: nil)?.viaHostId
+        let summaries = sessions(hostId: hostId, viaHostId: route)
+        ctx.peerSessionsByHost[hostId] = summaries
+        return WorkflowGraphBuilder.buildSessionWorkflowGraph(session: session,
+            childSessions: summaries.filter { $0.parentSessionId == session.id }, hostCtx: ctx,
+            parentRunning: parentRunning ?? summaries.first(where: { $0.id == session.id })?.running ?? false)
+    }
+
+    @discardableResult
+    func delegateSubAgents(hostId: String, viaHostId: String? = nil, parentSessionId: String,
+                           copies: Int = 1, agentId: String? = nil, modelId: String? = nil, effort: String? = nil,
+                           delegateRole: String? = nil, prompt: String, includeLastContext: Bool = false) async throws -> DelegateSubAgentsResult {
+        guard let target = targetInfo(hostId: hostId, viaHostId: viaHostId), target.usable else {
+            throw RemoteError(code: "offline", message: "执行设备离线")
+        }
+        let route = viaHostId ?? target.viaHostId
+        let request = SubAgentDelegation(hostId: hostId, parentSessionId: parentSessionId, copies: copies,
+            agentId: agentId, modelId: modelId, effort: effort, delegateRole: delegateRole, prompt: prompt, includeLastContext: includeLastContext)
+        let result = try await request.run(ceiling: { [self] in
+            guard let current = targetInfo(hostId: hostId, viaHostId: route), current.viaHostId == route, current.usable else { return nil }
+            return current.ceiling
+        }, call: { [self] method, params in
+            try await callTargetRaw(hostId: hostId, viaHostId: route, method: method, params: params)
+        })
+        await refreshSessionsForTarget(hostId: hostId, viaHostId: route)
+        return result
+    }
+}
+
+struct SubAgentDelegation {
+    let hostId, parentSessionId: String
+    let copies: Int
+    let agentId, modelId, effort, delegateRole: String?
+    let prompt: String
+    let includeLastContext: Bool
+
+    @MainActor
+    func run(ceiling: () -> PermissionMode?, call: (String, [String: JSONValue]) async throws -> JSONValue) async throws -> DelegateSubAgentsResult {
+        let task = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !task.isEmpty, !parentSessionId.isEmpty else { throw RemoteError(code: "USAGE", message: "请选择父会话并填写任务") }
+        let count = min(3, max(1, copies))
+        let role = delegateRole?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = role.isEmpty ? String(task.prefix(38)) : "\(role) · \(task.prefix(26))"
+        let invalid = RemoteError(code: "invalid_session", message: "执行设备返回的会话与委派请求不匹配")
+        let offline = RemoteError(code: "offline", message: "执行设备离线或连接路径已改变")
+        func sessionArgs(_ id: String) -> [String: JSONValue] {
+            ["expectedHostId": .string(hostId), "sessionId": .string(id)]
+        }
+        var result = DelegateSubAgentsResult()
+        for index in 1...count {
+            var createdChild: SessionDetail?
+            do {
+                try Task.checkCancellation()
+                // Re-read the parent's grant and context before each copy. Never use a
+                // cached full grant after another client has restricted the session.
+                let response = try await call("acp.getSession", sessionArgs(parentSessionId)).decode(SessionResponse.self)
+                guard let parent = response.session, parent.id == parentSessionId else { throw invalid }
+                guard let grant = ceiling() else { throw offline }
+                let mode = (parent.permissionMode ?? .readonly).capped(at: grant)
+                let agent = agentId ?? parent.agentId
+                let model = modelId ?? (agent == parent.agentId ? parent.modelId : nil)
+                let suffix = count > 1 ? " #\(index)" : ""
+                let childRole = role.isEmpty ? (count > 1 ? "副本\(suffix)" : nil) : role + suffix
+                var text = task
+                if includeLastContext, let latest = parent.entries.reversed().first(where: {
+                    $0.kind == .assistant && $0.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                })?.text?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    text += "\n\n---\n【来自上游会话「\(parent.title)」的最新结论参考】\n\(latest.prefix(3200))"
+                }
+                let args: [String: JSONValue] = [
+                    "expectedHostId": .string(hostId), "parentSessionId": .string(parent.id), "origin": "delegate",
+                    "title": .string(title + suffix), "delegateRole": childRole.json, "projectId": parent.projectId.json,
+                    "mcpServerIds": .from(parent.mcpServerIds), "agentId": .string(agent), "modelId": model.json,
+                    "effort": effort == "auto" ? .null : effort.json, "permissionMode": .string(mode.rawValue),
+                ]
+                let created = try await call("acp.createSession", args)
+                guard let child = try created.decode(SessionResponse.self).session,
+                      !child.id.isEmpty, child.id != parent.id, !result.created.contains(where: { $0.id == child.id }),
+                      child.projectId == parent.projectId, child.agentId == agent, child.entries.isEmpty,
+                      child.parentSessionId == nil || child.parentSessionId == parent.id else { throw invalid }
+                let id = child.id
+                createdChild = child
+                guard child.parentSessionId == parent.id else {
+                    // The v0.8.1 daemon drops delegate fields. Do not prompt an unrelated root.
+                    throw RemoteError(code: "missing_parent", message: "执行设备未保留父会话关联，无法委派")
+                }
+                guard (child.permissionMode?.rank ?? 0) <= mode.rank else { throw invalid }
+                try Task.checkCancellation()
+                guard let currentGrant = ceiling() else { throw offline }
+                var input = sessionArgs(id)
+                input["text"] = .string(text)
+                input["permissionMode"] = .string(mode.capped(at: currentGrant).capped(at: child.permissionMode ?? .readonly).rawValue)
+                input["clientRequestId"] = .string(UUID().uuidString)
+                let ack = try await call("acp.prompt", input)
+                guard ack["sessionId"]?.string == id, ack["ok"]?.bool != false, ack["started"]?.bool != false,
+                      ack["running"]?.bool != false, ack["cancelled"]?.bool != true else {
+                    throw RemoteError(code: "not_started", message: "子会话未能启动或已取消")
+                }
+                result.created.append(child)
+            } catch {
+                if let createdChild {
+                    let id = createdChild.id
+                    let args = sessionArgs(id)
+                    // A timeout can hide a successful dispatch. Delete only our verified,
+                    // empty, idle child and never delete a queued or running task.
+                    let check = try? await call("acp.getSession", args).decode(SessionResponse.self)
+                    let empty = check?.session.map { child in
+                        child.id == id && child.createdAt == createdChild.createdAt && child.title == createdChild.title &&
+                            child.projectId == createdChild.projectId && child.parentSessionId == createdChild.parentSessionId &&
+                            child.pinned != true && child.archived != true && child.entries.isEmpty && child.queuedPrompts?.isEmpty != false && child.retry == nil
+                    } ?? false
+                    var removed = false
+                    if empty, check?.running == false {
+                        removed = (try? await call("acp.deleteSession", args)["ok"]?.bool) == true
+                    }
+                    if !removed { result.unconfirmedSessionIds.append(id) }
+                }
+                result.firstError = result.firstError ?? ManageClient.explain(error)
+                if Task.isCancelled || error.remoteCode == "missing_parent" { break }
+            }
+        }
+        result.failedCount = count - result.created.count
+        return result
+    }
+}

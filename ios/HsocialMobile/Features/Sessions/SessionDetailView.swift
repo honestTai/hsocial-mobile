@@ -28,6 +28,8 @@ struct SessionDetailView: View {
     @State private var searchQuery = ""
     @State private var showSessionInfo = false
     @State private var showFilesSheet = false
+    @State private var showWorkflowSheet = false
+    @State private var showDelegateSheet = false
     @State private var showPlanSteps = false
     @State private var busyReceiptToggle = false
     @State private var attempt = PromptAttempt()
@@ -127,6 +129,13 @@ struct SessionDetailView: View {
         guard let pid = parentSessionId, !pid.isEmpty else { return [] }
         return model.childSessions(hostId: hostId, viaHostId: viaHostId, parentId: pid)
     }
+    private var workflowGraph: WorkflowGraphSnapshot? {
+        guard let detail else { return nil }
+        return model.workflowGraph(hostId: hostId, viaHostId: viaHostId, session: detail, parentRunning: running)
+    }
+    private var canDelegateSubAgents: Bool {
+        isUsable && target?.canConfirmWrites == true && detail != nil
+    }
     private var latestAssistantText: String {
         guard let entries = detail?.entries else { return "" }
         for e in entries.reversed() where e.kind == .assistant {
@@ -186,6 +195,11 @@ struct SessionDetailView: View {
                         onOpenRemoteSession: { targetHostId, targetViaHostId, targetSid in
                             openSessionOnHost(hostId: targetHostId, viaHostId: targetViaHostId, sessionId: targetSid)
                         },
+                        workflowNodeCount: workflowGraph?.workers.count ?? 0,
+                        onOpenWorkflow: detail != nil ? {
+                            KeyboardHelper.dismiss()
+                            showWorkflowSheet = true
+                        } : nil,
                         canReportToParent: parentSession != nil && !running && isUsable && target?.canConfirmWrites == true && !latestAssistantText.isEmpty,
                         reportingToParent: reportingToParent,
                         onOpenSession: openRelatedSession,
@@ -363,6 +377,41 @@ struct SessionDetailView: View {
             }
             .sheet(isPresented: $showFilesSheet) {
                 sessionFilesSheet
+            }
+            .sheet(isPresented: $showWorkflowSheet) {
+                if let detail {
+                    WorkflowTopologySheet(
+                        hostId: hostId,
+                        viaHostId: viaHostId,
+                        session: detail,
+                        parentRunning: running,
+                        canDelegate: canDelegateSubAgents,
+                        onDelegate: { showDelegateSheet = true },
+                        onOpenFullSession: { targetHostId, targetViaHostId, targetSid in
+                            openSessionOnHost(hostId: targetHostId, viaHostId: targetViaHostId, sessionId: targetSid)
+                        }
+                    )
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                }
+            }
+            .sheet(isPresented: $showDelegateSheet) {
+                SubAgentDelegateSheet(
+                    hostId: hostId,
+                    viaHostId: viaHostId,
+                    parentSessionId: sessionId,
+                    parentTitle: detail?.title ?? digest?.title ?? "对话",
+                    hasLatestReply: !latestAssistantText.isEmpty,
+                    defaultAgentId: detail?.agentId ?? digest?.agentId ?? "",
+                    defaultModelId: detail?.modelId ?? digest?.modelId ?? "",
+                    defaultEffort: detail?.effort ?? digest?.effort
+                ) { result in
+                    if !result.created.isEmpty {
+                        showWorkflowSheet = true
+                    }
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: Binding(get: { freeSelectText != nil }, set: { if !$0 { freeSelectText = nil } })) {
                 if let text = freeSelectText {
@@ -955,6 +1004,23 @@ struct SessionDetailView: View {
 
             Divider().background(Theme.lineSubtle).padding(.horizontal, 14).padding(.vertical, 4)
 
+            if detail != nil {
+                let wfCount = workflowGraph?.workers.count ?? 0
+                menuRow(
+                    icon: "point.3.connected.trianglepath.dotted",
+                    title: "实时工作流拓扑",
+                    trailing: wfCount > 0 ? "\(wfCount) 节点" : nil
+                ) {
+                    showMoreMenu = false
+                    showWorkflowSheet = true
+                }
+            }
+            if canDelegateSubAgents {
+                menuRow(icon: "arrow.triangle.branch", title: "委派子智能体", trailing: nil) {
+                    showMoreMenu = false
+                    showDelegateSheet = true
+                }
+            }
             menuRow(icon: "sparkles", title: "模型与思考强度", trailing: nil) {
                 showMoreMenu = false
                 openModelSheet()
@@ -1249,7 +1315,11 @@ struct SessionDetailView: View {
                         },
                         onTapModel: openModelSheet,
                         onSend: send,
-                        onStop: { Task { await model.cancel(hostId: hostId, viaHostId: viaHostId, sessionId: sessionId) } }
+                        onStop: { Task { await model.cancel(hostId: hostId, viaHostId: viaHostId, sessionId: sessionId) } },
+                        onDelegateSubAgent: canDelegateSubAgents ? {
+                            KeyboardHelper.dismiss()
+                            showDelegateSheet = true
+                        } : nil
                     )
                 }
                 .background(
@@ -1329,6 +1399,7 @@ private struct SessionComposerSlot: View {
     let onTapModel: () -> Void
     let onSend: () -> Void
     let onStop: () -> Void
+    var onDelegateSubAgent: (() -> Void)? = nil
 
     var body: some View {
         ComposerView(
@@ -1352,7 +1423,8 @@ private struct SessionComposerSlot: View {
             onChangePermission: onChangePermission,
             onTapModel: onTapModel,
             onSend: onSend,
-            onStop: onStop
+            onStop: onStop,
+            onDelegateSubAgent: onDelegateSubAgent
         )
     }
 }

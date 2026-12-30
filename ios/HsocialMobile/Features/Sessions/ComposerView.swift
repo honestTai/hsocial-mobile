@@ -37,6 +37,7 @@ struct ComposerView: View {
     var onSend: () -> Void
     var onStop: (() -> Void)? = nil
     var onQuickAction: ((String) -> Void)? = nil
+    var onDelegateSubAgent: (() -> Void)? = nil
 
     @FocusState private var focused: Bool
     @State private var askFull = false
@@ -114,6 +115,16 @@ struct ComposerView: View {
                                     .disabled(!canConfirmWrites)
                                 Button { files.inbox = true } label: { Label("从设备收件箱选择", systemImage: "tray") }
                             }.disabled(!isConnected || files.progress != nil || files.files.count >= 6)
+                        }
+                        if let onDelegateSubAgent {
+                            Section {
+                                Button {
+                                    Haptics.tap()
+                                    onDelegateSubAgent()
+                                } label: {
+                                    Label("委派子智能体并行执行…", systemImage: "arrow.triangle.branch")
+                                }
+                            }
                         }
                         Button {
                             let tpl = "总结当前进展并给出下一步建议"
@@ -443,39 +454,15 @@ struct ModelPickerPopover: View {
                 if !efforts.isEmpty {
                     Divider().background(Theme.lineSubtle).padding(.horizontal, 16).padding(.vertical, 6)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("思考强度")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Theme.ink3)
-                            .padding(.horizontal, 16)
-
-                        HStack(spacing: 2) {
-                            ForEach(efforts) { e in
-                                let active = (selectedEffort ?? currentModel?.defaultEffort) == e.id
-                                Button {
-                                    Haptics.select()
-                                    selectedEffort = e.id
-                                    onApply()
-                                } label: {
-                                    Text(e.label)
-                                        .font(.system(size: 13.5, weight: active ? .semibold : .medium))
-                                        .foregroundStyle(active ? Theme.ink : Theme.ink2)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 32)
-                                        .background(
-                                            active ? Theme.raised : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        )
-                                        .shadow(color: active ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(3)
-                        .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .padding(.horizontal, 14)
-                    }
-                    .padding(.bottom, 8)
+                    EffortSlider(
+                        options: efforts,
+                        selection: $selectedEffort,
+                        defaultEffort: currentModel?.defaultEffort,
+                        compact: true,
+                        onCommit: onApply
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
                 }
 
                 if let switchNote, installed.count > 1 {
@@ -628,17 +615,6 @@ struct ModelPickerSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-    }
-}
-
-func effortDisplay(_ effort: String) -> String {
-    switch effort.lowercased() {
-    case "low": return "Low"
-    case "medium": return "Medium"
-    case "high": return "High"
-    case "xhigh", "extra": return "Extra"
-    case "max": return "Max"
-    default: return effort
     }
 }
 

@@ -13,6 +13,7 @@ struct ProvidersPage: View {
     @State private var selectedAgent = "claude-code"
     @State private var showConnectSheet = false
     @State private var showCcSwitchSheet = false
+    @State private var editingItem: ManagedProviders.Item?
     @State private var loginAgentId: String?
     @State private var removingItem: ManagedProviders.Item?
 
@@ -90,6 +91,9 @@ struct ProvidersPage: View {
         }
         .sheet(isPresented: $showConnectSheet, onDismiss: { Task { if let next = try? await load() { data = next } } }) {
             ConnectProviderSheet(client: client, agentId: selectedAgent)
+        }
+        .sheet(item: $editingItem, onDismiss: { Task { if let next = try? await load() { data = next } } }) { item in
+            EditProviderSheet(client: client, agentId: selectedAgent, item: item)
         }
         .sheet(isPresented: $showCcSwitchSheet, onDismiss: { Task { if let next = try? await load() { data = next } } }) {
             CcSwitchImportSheet(client: client)
@@ -237,6 +241,33 @@ struct ProvidersPage: View {
                             }
                         }
 
+                        // Multi-model quick switcher chips (v0.8.1)
+                        let modelChips = (item.modelList ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        if modelChips.count > 1 && selectedAgent != "claude-code" {
+                            let activeModel = item.models?.string ?? modelChips.first
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(modelChips, id: \.self) { m in
+                                        let isPicked = m == activeModel
+                                        Button {
+                                            guard !isPicked else { return }
+                                            Haptics.select()
+                                            Task { await switchProviderModel(item, modelId: m, modelList: modelChips) }
+                                        } label: {
+                                            Text(m)
+                                                .font(.system(size: 11.5, weight: isPicked ? .semibold : .medium, design: .monospaced))
+                                                .foregroundStyle(isPicked ? Theme.onInkFill : Theme.ink2)
+                                                .padding(.horizontal, 9)
+                                                .frame(height: 25)
+                                                .background(isPicked ? Theme.inkFill : Theme.subtle, in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(!client.canEdit || client.busy != nil)
+                                    }
+                                }
+                            }
+                        }
+
                         HStack(spacing: 8) {
                             Button {
                                 Task { await testProvider(item) }
@@ -251,6 +282,13 @@ struct ProvidersPage: View {
                             .disabled(!client.canEdit || client.busy != nil)
 
                             if client.canEdit {
+                                Button("配置与同步") {
+                                    Haptics.tap()
+                                    editingItem = item
+                                }
+                                .buttonStyle(QuietButtonStyle(height: 30, radius: 9))
+                                .disabled(client.busy != nil)
+
                                 Button("删除") { removingItem = item }
                                     .buttonStyle(QuietButtonStyle(height: 30, radius: 9))
                                     .disabled(client.busy != nil)
@@ -266,6 +304,23 @@ struct ProvidersPage: View {
             RowDivider(inset: 14)
             ActionRow(title: "连接新中转站", icon: "plus") { showConnectSheet = true }
                 .disabled(!client.canEdit || client.busy != nil)
+        }
+    }
+
+    private func switchProviderModel(_ item: ManagedProviders.Item, modelId: String, modelList: [String]) async {
+        await client.run("model-\(item.id)-\(modelId)", done: "已切换模型 \(modelId)") {
+            var payload: [String: JSONValue] = [
+                "id": .string(item.id),
+                "name": .string(item.name),
+                "models": .string(modelId),
+                "modelList": .from(modelList),
+            ]
+            if let base = item.base { payload["base"] = .string(base) }
+            if let note = item.note { payload["note"] = .string(note) }
+            if let proto = item.protocolName { payload["protocol"] = .string(proto) }
+            if let keyField = item.keyField { payload["keyField"] = .string(keyField) }
+            _ = try await client.applyProvider(agentId: selectedAgent, provider: payload)
+            data = try await load()
         }
     }
 
@@ -734,45 +789,434 @@ struct MemoryPage: View {
     }
 }
 
-// MARK: - Google Workspace MCP Page
+// MARK: - Edit Provider & Multi-Model / Cross-Agent Sync Sheet
+
+private struct EditProviderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let client: ManageClient
+    let agentId: String
+    let item: ManagedProviders.Item
+
+    @State private var name = ""
+    @State private var base = ""
+    @State private var key = ""
+    @State private var note = ""
+    @State private var singleModel = ""
+    @State private var modelList: [String] = []
+    @State private var newModelInput = ""
+    @State private var sonnet = ""
+    @State private var opus = ""
+    @State private var haiku = ""
+    @State private var syncTargets: Set<String> = []
+    @State private var syncActivate = true
+
+    private static let syncableAgents: [(id: String, name: String)] = [
+        ("claude-code", "Claude Code"),
+        ("codex", "Codex"),
+        ("kimi", "Kimi Code"),
+        ("gemini", "Gemini CLI"),
+        ("qwen", "Qwen Code"),
+        ("opencode", "OpenCode"),
+    ]
+
+    private var otherAgents: [(id: String, name: String)] {
+        Self.syncableAgents.filter { $0.id != agentId }
+    }
+
+    private var canSubmit: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && client.busy == nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    CardSection(title: "基本连接") {
+                        VStack(alignment: .leading, spacing: 14) {
+                            field("名称", text: $name, placeholder: "供应商名称")
+                            field("接口地址", text: $base, placeholder: "https://api.example.com/v1", isURL: true)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("API Key（留空保持原密钥）").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.ink)
+                                    Spacer()
+                                    if let tail = item.keyTail, !tail.isEmpty {
+                                        Text("当前 •••\(tail)").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink3)
+                                    }
+                                }
+                                SecureField("输入新密钥覆盖，或留空沿用", text: $key)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .inputField()
+                            }
+                            field("备注（可选）", text: $note, placeholder: "用途或套餐说明")
+                        }
+                        .padding(14)
+                    }
+
+                    if agentId == "claude-code" {
+                        CardSection(title: "Claude 模型映射") {
+                            VStack(alignment: .leading, spacing: 12) {
+                                field("Sonnet 默认模型", text: $sonnet, placeholder: "claude-sonnet-...", mono: true)
+                                field("Opus 模型", text: $opus, placeholder: "claude-opus-...", mono: true)
+                                field("Haiku 模型", text: $haiku, placeholder: "claude-haiku-...", mono: true)
+                            }
+                            .padding(14)
+                        }
+                    } else {
+                        CardSection(title: "多模型配置 (\(modelList.count))", note: "点按模型芯片可设为该供应商的默认模型，支持随时一键切换。") {
+                            VStack(alignment: .leading, spacing: 12) {
+                                if !modelList.isEmpty {
+                                    FlowWrapChips(items: modelList, activeItem: singleModel) { picked in
+                                        Haptics.select()
+                                        singleModel = picked
+                                    } onRemove: { removed in
+                                        Haptics.tap()
+                                        modelList.removeAll { $0 == removed }
+                                        if singleModel == removed { singleModel = modelList.first ?? "" }
+                                    }
+                                }
+
+                                HStack(spacing: 8) {
+                                    TextField("添加模型 ID（例如 gpt-5.4 / gemini-2.5-pro）", text: $newModelInput)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .inputField()
+                                    Button("添加") {
+                                        let m = newModelInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        guard !m.isEmpty else { return }
+                                        Haptics.tap()
+                                        if !modelList.contains(m) { modelList.append(m) }
+                                        if singleModel.isEmpty { singleModel = m }
+                                        newModelInput = ""
+                                    }
+                                    .buttonStyle(PillButtonStyle(solid: true))
+                                    .disabled(newModelInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                }
+                            }
+                            .padding(14)
+                        }
+                    }
+
+                    CardSection(title: "同步到其他智能体（可选）", note: "将当前中转配置一键复用到本机其他 AI 智能体，自动适配路径格式。") {
+                        VStack(spacing: 0) {
+                            ForEach(Array(otherAgents.enumerated()), id: \.element.id) { idx, ag in
+                                if idx > 0 { RowDivider(inset: 52) }
+                                let picked = syncTargets.contains(ag.id)
+                                Button {
+                                    Haptics.select()
+                                    if picked { syncTargets.remove(ag.id) } else { syncTargets.insert(ag.id) }
+                                } label: {
+                                    CardRow(title: ag.name) {
+                                        AgentMark(agentId: ag.id, size: 20)
+                                            .frame(width: 32, height: 32)
+                                            .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    } trail: {
+                                        Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 20))
+                                            .foregroundStyle(picked ? Theme.ink : Theme.faint)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if !syncTargets.isEmpty {
+                                RowDivider(inset: 14)
+                                Toggle("同步后立即在目标智能体启用", isOn: $syncActivate)
+                                    .font(.system(size: 14))
+                                    .tint(Theme.online)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 46)
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(Theme.desk.ignoresSafeArea())
+            .navigationTitle("配置供应商")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if client.busy == "edit-provider" {
+                        ProgressView()
+                    } else {
+                        Button("保存并启用") { Task { await save(apply: true) } }
+                            .fontWeight(.semibold)
+                            .disabled(!canSubmit)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            name = item.name
+            base = item.base ?? ""
+            note = item.note ?? ""
+            if agentId == "claude-code", let obj = item.models?.object {
+                sonnet = obj["sonnet"]?.string ?? ""
+                opus = obj["opus"]?.string ?? ""
+                haiku = obj["haiku"]?.string ?? ""
+            } else {
+                singleModel = item.models?.string ?? ""
+                var list = (item.modelList ?? []).filter { !$0.isEmpty }
+                if !singleModel.isEmpty && !list.contains(singleModel) { list.insert(singleModel, at: 0) }
+                modelList = list
+            }
+        }
+    }
+
+    private func field(_ title: String, text: Binding<String>, placeholder: String, isURL: Bool = false, mono: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.ink)
+            TextField(placeholder, text: text)
+                .keyboardType(isURL ? .URL : .default)
+                .textInputAutocapitalization(isURL || mono ? .never : .sentences)
+                .autocorrectionDisabled(isURL || mono)
+                .font(mono ? .system(size: 14, design: .monospaced) : .system(size: 15))
+                .inputField()
+        }
+    }
+
+    private func save(apply: Bool) async {
+        var payload: [String: JSONValue] = [
+            "id": .string(item.id),
+            "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "base": .string(base.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "note": .string(note.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ]
+        let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanKey.isEmpty { payload["key"] = .string(cleanKey) }
+        if let proto = item.protocolName { payload["protocol"] = .string(proto) }
+        if let kf = item.keyField { payload["keyField"] = .string(kf) }
+        if agentId == "claude-code" {
+            payload["models"] = .object([
+                "sonnet": .string(sonnet.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "opus": .string(opus.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "haiku": .string(haiku.trimmingCharacters(in: .whitespacesAndNewlines)),
+            ])
+        } else {
+            let finalModel = singleModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? (modelList.first ?? "")
+                : singleModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            var finalList = modelList
+            if !finalModel.isEmpty && !finalList.contains(finalModel) { finalList.insert(finalModel, at: 0) }
+            payload["models"] = .string(finalModel)
+            payload["modelList"] = .from(finalList)
+        }
+        let targets = Array(syncTargets)
+        let ok = await client.run("edit-provider", done: targets.isEmpty ? "已保存并应用供应商" : "已保存并同步至 \(targets.count) 个智能体") {
+            let res = apply
+                ? try await client.applyProvider(agentId: agentId, provider: payload)
+                : try await client.saveProvider(agentId: agentId, provider: payload)
+            if !targets.isEmpty {
+                let savedId = res.savedId ?? item.id
+                _ = try await client.syncProviderToAgents(agentId: agentId, id: savedId, targetAgentIds: targets, activate: syncActivate)
+            }
+        }
+        if ok { dismiss() }
+    }
+}
+
+private struct FlowWrapChips: View {
+    let items: [String]
+    let activeItem: String
+    let onSelect: (String) -> Void
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(items, id: \.self) { m in
+                    let active = m == activeItem
+                    HStack(spacing: 5) {
+                        Button {
+                            onSelect(m)
+                        } label: {
+                            HStack(spacing: 4) {
+                                if active { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                                Text(m).font(.system(size: 12, weight: active ? .semibold : .medium, design: .monospaced))
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            onRemove(m)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .opacity(0.65)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .foregroundStyle(active ? Theme.onInkFill : Theme.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(active ? Theme.inkFill : Theme.subtle, in: Capsule())
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Google 13-Service Suite Page (Workspace MCP + Forms/Meet/Classroom/YouTube REST)
 
 struct GooglePage: View {
     let client: ManageClient
     @State private var data: ManagedGoogleEnvelope?
     @State private var confirmSignOut = false
+    @State private var oauthURL: URL?
+    @State private var activeReceiver: OAuthLoopbackServer?
+    @State private var oauthBusy = false
+
+    private static let groups: [(id: String, title: String, subtitle: String)] = [
+        ("workspace", "核心办公套件", "Gmail、日历、云端硬盘、文档、表格、幻灯片、任务、联系人与 Chat"),
+        ("workspace_extra", "扩展协作", "Google Forms、Meet 与 Classroom"),
+        ("media", "媒体与内容", "YouTube 数据与频道管理"),
+    ]
 
     private func load() async throws -> ManagedGoogleEnvelope { try await client.call("google.status") }
+
+    private func enabledSet(for g: ManagedGoogle) -> Set<String> {
+        if let ids = g.enabledServiceIds { return Set(ids) }
+        return Set(g.services.filter { $0.enabled == true || $0.granted }.map(\.id))
+    }
+
+    private func groupedServices(for g: ManagedGoogle) -> [(id: String, title: String, subtitle: String, services: [ManagedGoogle.Service])] {
+        var used = Set<String>()
+        var result: [(String, String, String, [ManagedGoogle.Service])] = []
+        for grp in Self.groups {
+            let list = g.services.filter { ($0.group ?? "workspace") == grp.id }
+            if !list.isEmpty {
+                list.forEach { used.insert($0.id) }
+                result.append((grp.id, grp.title, grp.subtitle, list))
+            }
+        }
+        let leftover = g.services.filter { !used.contains($0.id) }
+        if !leftover.isEmpty {
+            result.append(("other", "其他 Google 服务", "", leftover))
+        }
+        return result
+    }
 
     var body: some View {
         Loaded(value: $data, load: load) { env in
             let g = env.google
-            CardSection(note: "一次 Google 授权即可为这台设备的智能体与个人助理开启官方 Workspace MCP，邮件发送前仍须由你确认。") {
-                CardRow(
-                    title: g.connected ? (g.email ?? "Google 账号已连接") : (g.expired == true ? "Google 授权已过期" : "尚未连接 Google 账号"),
-                    detail: g.connected ? "已就绪，可用于邮件、日历与云盘工具" : (g.available ? "请在电脑端设置中点击「连接 Google」完成浏览器 OAuth 授权" : "当前版本未配置 Google OAuth 客户端"),
-                    chip: StatusChip(text: g.connected ? "已连接" : (g.expired == true ? "已过期" : "未连接"), tone: g.connected ? .good : (g.expired == true ? .attention : .neutral))
-                ) {
-                    IconTile(systemName: "envelope.badge.shield.half.filled", color: Color(light: 0x1A73E8, dark: 0x669DF6), size: 42)
-                } trail: { EmptyView() }
+            let enabledIds = enabledSet(for: g)
+            let pendingGrantIds = g.services.filter { enabledIds.contains($0.id) && !$0.granted }.map(\.id)
+            let ungrantedCount = g.services.filter { !$0.granted }.count
 
-                if g.connected && client.canEdit {
-                    RowDivider(inset: 14)
-                    ActionRow(title: "断开 Google 连接", icon: "rectangle.portrait.and.arrow.right", danger: true) {
-                        confirmSignOut = true
+            CardSection(note: "通过手机浏览器为「\(client.target?.name ?? "电脑")」代办 Google OAuth 2.1 授权，令牌仅加密保存在目标主机，绝不经由中转服务器。") {
+                VStack(alignment: .leading, spacing: 12) {
+                    CardRow(
+                        title: g.connected ? (g.email ?? "Google 账号已连接") : (g.expired == true ? "Google 授权已过期" : "尚未连接 Google 账号"),
+                        detail: g.connected
+                            ? "已授权 \(g.services.filter(\.granted).count)/\(g.services.count) 项服务，可在下方按需开关"
+                            : (g.available ? "点击下方按钮即可在手机浏览器完成 OAuth 授权" : "当前主机版本未配置 Google OAuth 客户端"),
+                        chip: StatusChip(text: g.connected ? "已连接" : (g.expired == true ? "已过期" : "未连接"), tone: g.connected ? .good : (g.expired == true ? .attention : .neutral))
+                    ) {
+                        IconTile(systemName: "envelope.badge.shield.half.filled", color: Color(light: 0x1A73E8, dark: 0x669DF6), size: 42)
+                    } trail: { EmptyView() }
+
+                    if g.available && client.target?.canConfirmWrites == true {
+                        HStack(spacing: 8) {
+                            if !g.connected {
+                                Button {
+                                    Task { await startOAuth(serviceIds: enabledIds.isEmpty ? nil : Array(enabledIds)) }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if oauthBusy { ProgressView().controlSize(.mini).tint(Theme.onInkFill) }
+                                        else { Image(systemName: "arrow.up.right.square").font(.system(size: 12.5)) }
+                                        Text("连接 Google 账号")
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(InkButtonStyle())
+                                .disabled(oauthBusy || client.busy != nil)
+                            } else if !pendingGrantIds.isEmpty {
+                                Button {
+                                    Task { await startOAuth(serviceIds: Array(enabledIds)) }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if oauthBusy { ProgressView().controlSize(.mini).tint(Theme.onInkFill) }
+                                        else { Image(systemName: "checkmark.shield").font(.system(size: 12.5)) }
+                                        Text("授权新增的 \(pendingGrantIds.count) 项服务")
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(InkButtonStyle())
+                                .disabled(oauthBusy || client.busy != nil)
+                            } else if ungrantedCount > 0 {
+                                Button {
+                                    Task { await startOAuth(serviceIds: g.services.map(\.id)) }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if oauthBusy { ProgressView().controlSize(.mini) }
+                                        else { Image(systemName: "plus.circle").font(.system(size: 12.5)) }
+                                        Text("一键授权全部 \(g.services.count) 项服务")
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(SecondaryRingButtonStyle())
+                                .disabled(oauthBusy || client.busy != nil)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
+                    }
+
+                    if g.connected && client.canEdit {
+                        RowDivider(inset: 14)
+                        ActionRow(title: "断开 Google 连接", icon: "rectangle.portrait.and.arrow.right", danger: true) {
+                            confirmSignOut = true
+                        }
                     }
                 }
             }
 
-            CardSection(title: "官方 MCP 服务 (\(g.services.filter(\.granted).count)/\(g.services.count))") {
-                ForEach(Array(g.services.enumerated()), id: \.element.id) { idx, svc in
-                    if idx > 0 { RowDivider(inset: 14) }
-                    CardRow(title: svc.name, detail: svc.description) {
-                        IconTile(systemName: svc.granted ? "checkmark.circle.fill" : "circle.dashed",
-                                 color: svc.granted ? Theme.ok : Theme.ink3, size: 34)
-                    } trail: {
-                        StatusChip(text: svc.granted ? "已授权" : "未授权", tone: svc.granted ? .good : .neutral)
+            ForEach(groupedServices(for: g), id: \.id) { section in
+                CardSection(title: "\(section.title) (\(section.services.filter(\.granted).count)/\(section.services.count))", note: section.subtitle.isEmpty ? nil : section.subtitle) {
+                    ForEach(Array(section.services.enumerated()), id: \.element.id) { idx, svc in
+                        if idx > 0 { RowDivider(inset: 58) }
+                        let isOn = enabledIds.contains(svc.id)
+                        let kindTag = svc.kind?.uppercased()
+                        let chipText: String = {
+                            if svc.granted { return isOn ? "已授权 · 已启用" : "已授权 · 已关闭" }
+                            return isOn ? "待增量授权" : "未启用"
+                        }()
+                        CardRow(
+                            title: svc.name,
+                            detail: [kindTag, svc.description].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+                            chip: StatusChip(text: chipText, tone: svc.granted && isOn ? .good : (isOn && !svc.granted ? .attention : .neutral))
+                        ) {
+                            IconTile(
+                                systemName: svc.granted ? "checkmark.circle.fill" : (isOn ? "clock.badge.exclamationmark" : "circle.dashed"),
+                                color: svc.granted ? Theme.ok : (isOn ? Theme.attentionDot : Theme.ink3),
+                                size: 34
+                            )
+                        } trail: {
+                            if client.canEdit {
+                                RemoteToggle(client: client, key: "g-\(svc.id)", isOn: isOn, label: svc.name) { nextOn in
+                                    var next = enabledIds
+                                    if nextOn { next.insert(svc.id) } else { next.remove(svc.id) }
+                                    await client.run("g-\(svc.id)") {
+                                        data = try await client.setGoogleServices(Array(next).sorted())
+                                    }
+                                }
+                            } else {
+                                StatusChip(text: svc.granted ? "已授权" : "未授权", tone: svc.granted ? .good : .neutral)
+                            }
+                        }
                     }
                 }
+            }
+        }
+        .sheet(isPresented: Binding(get: { oauthURL != nil }, set: { if !$0 { cancelActiveOAuth() } })) {
+            if let url = oauthURL {
+                SafariOAuthSheet(url: url) {
+                    cancelActiveOAuth()
+                }
+                .ignoresSafeArea()
             }
         }
         .confirmationDialog("断开 Google 连接？", isPresented: $confirmSignOut, titleVisibility: .visible) {
@@ -784,7 +1228,50 @@ struct GooglePage: View {
                 }
             }
         } message: {
-            Text("断开后这台设备上的智能体与助理将不再访问你的 Gmail、日历和云端硬盘。")
+            Text("断开后这台设备上的智能体与助理将不再访问你的 Google 办公套件与媒体服务。")
         }
+        .onDisappear {
+            cancelActiveOAuth()
+        }
+    }
+
+    private func cancelActiveOAuth() {
+        activeReceiver?.cancel()
+        activeReceiver = nil
+        oauthURL = nil
+        oauthBusy = false
+    }
+
+    private func startOAuth(serviceIds: [String]?) async {
+        guard !oauthBusy else { return }
+        oauthBusy = true
+        let receiver = OAuthLoopbackServer()
+        activeReceiver = receiver
+        do {
+            let redirectUri = try await receiver.start(path: "/")
+            let url = try await client.beginGoogleOAuth(redirectUri: redirectUri, serviceIds: serviceIds)
+            try receiver.bindAuthorizationURL(url)
+            oauthURL = url
+            let payload = try await receiver.waitForCallback()
+            oauthURL = nil
+            activeReceiver = nil
+            if let err = payload.error {
+                throw RemoteError(code: err, message: payload.errorDescription ?? "Google 授权已取消或失败")
+            }
+            guard let state = payload.state else {
+                throw RemoteError(code: "invalid_oauth", message: "未收到有效授权回调")
+            }
+            data = try await client.finishGoogleOAuth(state: state, code: payload.code)
+            Haptics.success()
+            client.model.showToast(icon: "checkmark.circle.fill", text: "Google 授权已完成")
+        } catch {
+            oauthURL = nil
+            activeReceiver?.cancel()
+            activeReceiver = nil
+            if !(error is CancellationError) {
+                client.model.showToast(icon: "exclamationmark.triangle.fill", text: ManageClient.explain(error), isError: true)
+            }
+        }
+        oauthBusy = false
     }
 }

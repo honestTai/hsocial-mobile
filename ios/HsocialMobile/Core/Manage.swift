@@ -314,6 +314,55 @@ struct McpV2Credentials: Decodable, Hashable {
     let missingKeys: [String]
 }
 
+struct McpV2OAuthStatus: Decodable, Hashable {
+    let supported: Bool
+    let state: String
+    let expiresAt: String?
+    let hasCustomClient: Bool
+    let hasRefreshToken: Bool
+    let flowId: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case supported, state, expiresAt, hasCustomClient, hasRefreshToken, flowId
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        supported = try fields.decodeIfPresent(Bool.self, forKey: .supported) ?? false
+        state = try fields.decodeIfPresent(String.self, forKey: .state) ?? "none"
+        expiresAt = try fields.decodeIfPresent(String.self, forKey: .expiresAt)
+        hasCustomClient = try fields.decodeIfPresent(Bool.self, forKey: .hasCustomClient) ?? false
+        hasRefreshToken = try fields.decodeIfPresent(Bool.self, forKey: .hasRefreshToken) ?? false
+        flowId = try fields.decodeIfPresent(String.self, forKey: .flowId)
+    }
+}
+
+struct McpV2CatalogCategory: Decodable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let enName: String?
+    let order: Int
+}
+
+struct McpV2OAuthStartResult: Decodable {
+    let status: String
+    let url: URL?
+    let flowId: String?
+    let oauth: McpV2OAuthStatus?
+}
+
+struct McpV2SyncPeerResult: Decodable, Identifiable, Sendable {
+    var id: String { hostId }
+    let hostId: String
+    let hostName: String
+    let ok: Bool
+    let status: String
+    var targetInstanceId: String?
+    var missingKeys: [String]?
+    var canRemoteOAuth: Bool?
+    var error: String?
+}
+
 struct McpV2Actions: Decodable, Hashable {
     let canShare: Bool
     let canManage: Bool
@@ -324,6 +373,13 @@ struct McpV2Actions: Decodable, Hashable {
     let canForget: Bool
     let canEditCredentials: Bool
     let canManageApp: Bool
+    private let oauthAllowed: Bool?
+    var canOAuth: Bool { oauthAllowed ?? false }
+
+    enum CodingKeys: String, CodingKey {
+        case canShare, canManage, canToggle, canEditPolicy, canCheck, canRemove, canForget, canEditCredentials, canManageApp
+        case oauthAllowed = "canOAuth"
+    }
 }
 
 struct McpV2Display: Decodable, Hashable {
@@ -356,12 +412,17 @@ struct McpV2InstanceView: Decodable, Hashable, Identifiable {
     let bindings: [McpV2Binding]
     let health: McpV2Health
     let actions: McpV2Actions
+    let authMode: String?
+    let docsUrl: String?
+    let keyUrl: String?
+    let oauth: McpV2OAuthStatus?
 
     var isEnabled: Bool { policy.mode != "disabled" }
 
     var needsAttention: Bool {
         guard isEnabled else { return false }
         if missingTarget || !credentials.missingKeys.isEmpty { return true }
+        if oauth?.state == "expired" || oauth?.state == "needs_auth" { return true }
         return ["needs_auth", "needs_config", "missing_dependency", "source_missing", "error"].contains(health.status)
     }
 
@@ -405,14 +466,22 @@ struct McpV2InstanceView: Decodable, Hashable, Identifiable {
 
     var healthChip: StatusChip {
         if !isEnabled { return StatusChip(text: "已停用") }
+        switch oauth?.state {
+        case "signing_in": return StatusChip(text: "等待浏览器授权…", tone: .attention)
+        case "refreshing": return StatusChip(text: "刷新授权中…", tone: .attention)
+        default: break
+        }
+        if !credentials.missingKeys.isEmpty || health.status == "needs_config" {
+            let n = credentials.missingKeys.count
+            return StatusChip(text: n > 0 ? "待填 \(n) 项密钥" : "待配置", tone: .attention, icon: "key.fill")
+        }
+        if oauth?.state == "expired" { return StatusChip(text: "授权已过期", tone: .attention) }
+        if oauth?.state == "needs_auth" { return StatusChip(text: "需授权登录", tone: .attention) }
         switch health.status {
         case "connected":
             let total = health.tools.count
             let active = max(0, total - policy.disabledTools.count)
             return StatusChip(text: total > 0 ? "已连接 · \(active)/\(total) 工具" : "已连接", tone: .good)
-        case "needs_config":
-            let n = credentials.missingKeys.count
-            return StatusChip(text: n > 0 ? "待填 \(n) 项密钥" : "待配置", tone: .attention, icon: "key.fill")
         case "needs_auth":
             return StatusChip(text: "需授权登录", tone: .attention)
         case "missing_dependency":
@@ -422,9 +491,6 @@ struct McpV2InstanceView: Decodable, Hashable, Identifiable {
         case "error":
             return StatusChip(text: "检测失败", tone: .attention)
         default:
-            if !credentials.missingKeys.isEmpty {
-                return StatusChip(text: "待填 \(credentials.missingKeys.count) 项密钥", tone: .attention, icon: "key.fill")
-            }
             if missingTarget { return StatusChip(text: "路径缺失", tone: .attention) }
             return StatusChip(text: "未检测")
         }
@@ -445,6 +511,17 @@ struct McpV2Template: Decodable, Hashable, Identifiable {
     let requiredEnvKeys: [String]
     let trusted: Bool
     let requiresInstall: Bool
+    let authMode: String?
+    let docsUrl: String?
+    let keyUrl: String?
+    let maintenanceStatus: String?
+    let requiresCustomClient: Bool?
+    let accessMode: String?
+
+    var authGroup: String {
+        if authMode == "oauth" { return "oauth" }
+        return authMode == "api_key" || !requiredEnvKeys.isEmpty ? "api_key" : "instant"
+    }
 
     func matchingInstances(in items: [McpV2InstanceView]) -> [McpV2InstanceView] {
         items.filter { $0.catalogId == id || $0.definitionId == id }
@@ -478,6 +555,7 @@ struct McpV2Snapshot: Decodable, Hashable {
     let summary: Summary
     let items: [McpV2InstanceView]
     let catalog: [McpV2Template]
+    let categories: [McpV2CatalogCategory]?
     let agentCapabilities: [McpV2AgentCapability]
     let sourceErrors: [McpV2SourceError]
     let migration: McpV2Migration
@@ -536,6 +614,21 @@ struct ManagedMarket: Decodable {
         let availableVersion: String?
         let updateAvailable: Bool?
         let ui: WorkspaceAppDescriptor.UI?
+        let icon: String?
+
+        // Market artwork must use a public DNS name. Reject IP literals (including
+        // abbreviated/hex IPv4), local suffixes, userinfo and ambiguous authorities.
+        var safeIconURL: URL? {
+            guard let icon, !icon.contains("\\"),
+                  let url = URL(string: icon, encodingInvalidCharacters: false),
+                  url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+                  let host = url.host?.lowercased(), host.count <= 253,
+                  host.range(of: #"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"#, options: .regularExpression) != nil,
+                  !["localhost", "local", "localdomain", "internal", "lan", "home", "home.arpa", "intranet"].contains(where: {
+                      host == $0 || host.hasSuffix("." + $0)
+                  }) else { return nil }
+            return url
+        }
 
         var isWorkspaceApp: Bool { kind == "workspace-app" }
         var hasUI: Bool { !(ui?.entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
@@ -657,14 +750,21 @@ struct ManagedProviders: Decodable {
         let keyTail: String?
         let protocolName: String?
         let models: JSONValue?
+        let modelList: [String]?
+        let source: String?
+        let keyField: String?
+        let icon: String?
         let custom: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, note, web, base, keyTail, models, custom
+            case id, name, note, web, base, keyTail, models, custom, modelList, source, keyField, icon
             case protocolName = "protocol"
         }
 
         var modelSummary: String? {
+            if let list = modelList?.filter({ !$0.isEmpty }), let first = list.first {
+                return list.count > 1 ? "\(first) · 共 \(list.count) 个模型" : first
+            }
             if let s = models?.string, !s.isEmpty { return s }
             if let o = models?.object {
                 let picked = ["sonnet", "opus", "haiku"].compactMap { k in o[k]?.string.flatMap { $0.isEmpty ? nil : $0 } }
@@ -684,6 +784,8 @@ struct ManagedProviders: Decodable {
     }
     let agents: [String: AgentSlot]
     let ccSwitch: Bool?
+    let savedId: String?
+    let syncedAgents: [String]?
 }
 
 struct AgentLoginStatus: Decodable {
@@ -731,22 +833,31 @@ struct ManagedMemory: Decodable {
     let items: [Item]
 }
 
-struct ManagedGoogleEnvelope: Decodable {
+struct ManagedGoogle: Decodable {
     struct Service: Decodable, Identifiable, Hashable {
         let id: String
         let name: String
         let description: String?
         let granted: Bool
+        let enName: String?
+        let enDescription: String?
+        let kind: String?
+        let group: String?
+        let enabled: Bool?
     }
-    struct Status: Decodable {
-        let available: Bool
-        let connected: Bool
-        let expired: Bool?
-        let signingIn: Bool?
-        let email: String?
-        let services: [Service]
-    }
-    let google: Status
+    let available: Bool
+    let connected: Bool
+    let expired: Bool?
+    let signingIn: Bool?
+    let email: String?
+    let enabledServiceIds: [String]?
+    let services: [Service]
+}
+
+struct ManagedGoogleEnvelope: Decodable {
+    typealias Status = ManagedGoogle
+    typealias Service = ManagedGoogle.Service
+    let google: ManagedGoogle
 }
 
 struct DoctorReport: Decodable {
@@ -805,5 +916,239 @@ final class ManageClient {
     static func explain(_ error: Error) -> String {
         ["unsupported", "METHOD_NOT_FOUND"].contains(error.remoteCode) || error.localizedDescription.contains("未知 Bridge 方法")
             ? "电脑端版本不支持此操作，请更新后重试" : error.localizedDescription
+    }
+}
+
+// MARK: - Remote management (desktop/bridge/remote-manage.mjs)
+
+extension ManageClient {
+    private func mcpEdit(_ instanceId: String, _ revision: Int) -> [String: JSONValue] {
+        ["instanceId": .string(instanceId), "expectedRevision": .number(Double(revision)),
+         "clientRequestId": .string(Self.newClientRequestId())]
+    }
+
+    func beginMcpOAuth(instanceId: String, expectedRevision: Int, redirectUri: String,
+                       clientId: String? = nil, clientSecret: String? = nil,
+                       clearCustomClient: Bool = false, force: Bool = false) async throws -> McpV2OAuthStartResult {
+        var args = mcpEdit(instanceId, expectedRevision)
+        args["redirectUri"] = .string(redirectUri)
+        args["clientId"] = clientId.map(JSONValue.string)
+        args["clientSecret"] = clientSecret.map(JSONValue.string)
+        args["clearCustomClient"] = .bool(clearCustomClient)
+        args["force"] = .bool(force)
+        let result: McpV2OAuthStartResult = try await call("mcp.oauthBegin", args, timeout: 60)
+        guard ["redirect", "authorized", "no_auth_required"].contains(result.status) else { throw Self.invalidAuthorization }
+        if result.status == "redirect" {
+            guard let url = result.url, url.host != nil, url.user == nil, url.password == nil, url.fragment == nil,
+                  url.scheme == "https" || (url.scheme == "http" && url.host == "127.0.0.1"),
+                  result.flowId?.isEmpty == false,
+                  (try? OAuthLoopbackServer.authorizationState(url, redirectUri: redirectUri)) != nil else { throw Self.invalidAuthorization }
+        } else if result.url != nil { throw Self.invalidAuthorization }
+        return result
+    }
+
+    private static var invalidAuthorization: RemoteError {
+        RemoteError(code: "invalid_oauth", message: "无法完成授权，请重新登录")
+    }
+
+    private struct OAuthReply: Decodable {
+        let ok: Bool?
+        let oauth: McpV2OAuthStatus?
+    }
+
+    func finishMcpOAuth(instanceId: String, expectedRevision: Int, flowId: String,
+                        state: String, code: String?) async throws -> McpV2OAuthStatus? {
+        var args = mcpEdit(instanceId, expectedRevision)
+        args["flowId"] = .string(flowId)
+        args["state"] = .string(state)
+        args["code"] = code.json
+        let reply: OAuthReply = try await call("mcp.oauthFinish", args, timeout: 60)
+        guard reply.ok != false else { throw Self.invalidAuthorization }
+        return reply.oauth
+    }
+
+    @discardableResult
+    func cancelMcpOAuth(instanceId: String, flowId: String) async throws -> McpV2OAuthStatus? {
+        let reply: OAuthReply = try await call("mcp.oauthCancel", ["instanceId": .string(instanceId), "flowId": .string(flowId)])
+        return reply.oauth
+    }
+
+    @discardableResult
+    func signOutMcpOAuth(instanceId: String, expectedRevision: Int) async throws -> McpV2OAuthStatus? {
+        let reply: OAuthReply = try await call("mcp.oauthSignOut", mcpEdit(instanceId, expectedRevision), timeout: 60)
+        return reply.oauth
+    }
+
+    func setMcpShare(instanceId: String, expectedRevision: Int, shareWithOtherAgents: Bool,
+                     shareWithAllAgents: Bool = false) async throws {
+        var args = mcpEdit(instanceId, expectedRevision)
+        args["shareWithOtherAgents"] = .bool(shareWithOtherAgents)
+        args["shareWithAllAgents"] = .bool(shareWithAllAgents)
+        try await send("mcp.setShare", args, timeout: 60)
+    }
+
+    func setGoogleServices(_ serviceIds: [String]) async throws -> ManagedGoogleEnvelope {
+        try await call("google.setServices", ["serviceIds": .from(serviceIds)])
+    }
+
+    func beginGoogleOAuth(redirectUri: String, serviceIds: [String]? = nil) async throws -> URL {
+        struct Reply: Decodable { let url: URL }
+        var args: [String: JSONValue] = ["redirectUri": .string(redirectUri)]
+        if let serviceIds { args["serviceIds"] = .from(serviceIds) }
+        let reply: Reply = try await call("google.begin", args)
+        guard reply.url.scheme == "https", reply.url.host == "accounts.google.com",
+              reply.url.user == nil, reply.url.password == nil, reply.url.fragment == nil,
+              (try? OAuthLoopbackServer.authorizationState(reply.url, redirectUri: redirectUri)) != nil else { throw Self.invalidAuthorization }
+        return reply.url
+    }
+
+    func finishGoogleOAuth(state: String, code: String?) async throws -> ManagedGoogleEnvelope {
+        try await call("google.finish", ["state": .string(state), "code": code.json], timeout: 45)
+    }
+
+    @discardableResult
+    func saveProvider(agentId: String, provider: [String: JSONValue]) async throws -> ManagedProviders {
+        try await call("providers.save", ["agentId": .string(agentId), "provider": .object(provider)], timeout: 45)
+    }
+
+    @discardableResult
+    func applyProvider(agentId: String, provider: [String: JSONValue]) async throws -> ManagedProviders {
+        try await call("providers.apply", ["agentId": .string(agentId), "provider": .object(provider)], timeout: 45)
+    }
+
+    @discardableResult
+    func syncProviderToAgents(agentId: String, id: String, targetAgentIds: [String], activate: Bool = false) async throws -> ManagedProviders {
+        try await call("providers.syncAgents", ["agentId": .string(agentId), "id": .string(id),
+            "targetAgentIds": .from(targetAgentIds), "activate": .bool(activate)], timeout: 45)
+    }
+
+    @discardableResult
+    func moveProvider(agentId: String, id: String, delta: Int) async throws -> ManagedProviders {
+        try await call("providers.move", ["agentId": .string(agentId), "id": .string(id), "delta": .number(Double(delta))])
+    }
+}
+
+// A projected export never includes env/headers, OAuth state or unknown nested fields.
+// Re-check strings before crossing the next device boundary, even for older hosts.
+struct McpSyncExport: Decodable {
+    struct Policy: Codable {
+        var mode: String?
+        var agents: McpV2Scope?
+        var projects: McpV2Scope?
+        var isolation: String?
+        var disabledTools: [String]?
+    }
+    let policy: Policy
+    let catalogId: String?
+    let name, description, authMode, url, command: String?
+    let args, envKeys, headerKeys: [String]?
+
+    func projected(includePolicy: Bool, includeDisabledTools: Bool) throws -> JSONValue {
+        let unsafe = RemoteError(code: "UNSAFE_SYNC", message: "此配置无法安全同步，请在目标设备手动配置")
+        func matches(_ text: String, _ pattern: String) -> Bool {
+            text.range(of: pattern, options: .regularExpression) != nil
+        }
+        func suspect(_ text: String) -> Bool {
+            matches(text, #"(?i)(?:Bearer|Basic)\s|(?:sk|gh[pousr]|github_pat|xox[baprs])[-_]|[A-Za-z0-9_-]{36,}|(?:token|cookie|password|api.?key|secret|credential|auth)\s*[:=]"#)
+        }
+        func safeKey(_ key: String) -> Bool {
+            matches(key, #"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}\z"#) && (!suspect(key) || UUID(uuidString: key) != nil)
+        }
+        var patch = includePolicy ? policy : Policy()
+        patch.disabledTools = includeDisabledTools ? policy.disabledTools : nil
+        for scope in [patch.agents, patch.projects].compactMap({ $0 }) {
+            guard ["all", "none", "include", "exclude"].contains(scope.mode),
+                  (scope.ids ?? []).allSatisfy(safeKey) else { throw unsafe }
+        }
+        guard (patch.disabledTools ?? []).allSatisfy(safeKey),
+              patch.mode.map({ ["managed", "disabled", "follow_native"].contains($0) }) ?? true,
+              patch.isolation.map({ ["session", "project", "shared"].contains($0) }) ?? true else { throw unsafe }
+        var payload: [String: JSONValue] = ["policy": .from(patch)]
+        if let catalogId {
+            guard matches(catalogId, #"\A[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?\z"#), !suspect(catalogId) else { throw unsafe }
+            payload["catalogId"] = .string(catalogId)
+            return .object(payload)
+        }
+        guard let envKeys, let headerKeys,
+              envKeys.allSatisfy({ safeKey($0) && matches($0, #"^[A-Za-z_]\w*$"#) }),
+              headerKeys.allSatisfy({ safeKey($0) && !$0.contains(".") }) else { throw unsafe }
+        payload["envKeys"] = .from(envKeys)
+        payload["headerKeys"] = .from(headerKeys)
+        let mode = authMode ?? "none"
+        payload["authMode"] = .string(["oauth", "api_key"].contains(mode) ? mode : "none")
+        for (key, value) in [("name", name ?? "MCP"), ("description", description ?? "")] {
+            guard !suspect(value), !matches(value, #"[\\/:=${}\r\n]"#) else { throw unsafe }
+            payload[key] = .string(String(value.prefix(160)))
+        }
+        if let url {
+            guard let target = URLComponents(string: url), target.scheme == "https", let host = target.host,
+                  target.user == nil, target.password == nil, target.query == nil, target.fragment == nil,
+                  !suspect(host), !matches(url, #"(?i)[\\$%]|token|secret|key|auth|password|cookie|localhost|127\.0\.0\.1|\[::1\]"#),
+                  matches(target.path, #"(?i)\A/(?:[a-z][a-z0-9_-]{0,23}/)*[a-z0-9_-]{0,24}\z"#) else { throw unsafe }
+            payload["url"] = .string(url)
+        } else {
+            guard let command, let args, safeKey(command),
+                  !matches(command, #"(?i)^(bash|sh|zsh|cmd|pwsh|powershell|env|curl|wget)(\.exe)?$"#) else { throw unsafe }
+            var allowPackage = ["npx", "uvx", "bunx", "pnpx"].contains(command.lowercased())
+            for arg in args {
+                guard !suspect(arg), !matches(arg, #"(?i)secret|auth|passw|cookie|token|key|header|credential|bearer|^-[Hecp]$|--eval|[\r\n]"#) else { throw unsafe }
+                if matches(arg, #"(?i)^--?[a-z][\w-]*(?:=(?:true|false|\d{1,6}))?$"#) { continue }
+                if allowPackage && matches(arg, #"^(?:@[\w.-]+/)?[\w-][\w.-]*(?:@(?:latest|[\d.]+))?$"#) {
+                    allowPackage = false
+                } else if !matches(arg, #"^(?:stdio|run|serve|start|true|false|\d{1,6})$"#) { throw unsafe }
+            }
+            payload["command"] = .string(command)
+            payload["args"] = .from(args)
+        }
+        return .object(payload)
+    }
+}
+
+extension ManageClient {
+    private struct ImportReply: Decodable {
+        let ok: Bool
+        let status: String
+        let targetInstanceId: String?
+        let missingKeys: [String]?
+        let canRemoteOAuth: Bool?
+    }
+
+    func syncMcp(instanceId: String, includePolicy: Bool = true, includeDisabledTools: Bool = true,
+                 targetHostIds: [String]) async throws -> [McpV2SyncPeerResult] {
+        var seen: Set<String> = [hostId, ""]
+        let targets = targetHostIds.filter { seen.insert($0).inserted }
+        guard !targets.isEmpty else { throw RemoteError(code: "USAGE", message: "请选择目标设备") }
+        let payload: JSONValue
+        do {
+            let source: McpSyncExport = try await call("mcp.syncExport", ["instanceId": .string(instanceId),
+                "includePolicy": .bool(includePolicy), "includeDisabledTools": .bool(includeDisabledTools)], timeout: 60)
+            payload = try source.projected(includePolicy: includePolicy, includeDisabledTools: includeDisabledTools)
+        } catch {
+            let message = error.remoteCode == "UNSAFE_SYNC" ? "此配置无法安全同步，请在目标设备手动配置" : "无法读取来源设备配置"
+            return targets.map { McpV2SyncPeerResult(hostId: $0, hostName: model.targetInfo(hostId: $0, viaHostId: nil)?.name ?? $0,
+                                                      ok: false, status: "unsupported", error: message) }
+        }
+        return await withTaskGroup(of: McpV2SyncPeerResult.self) { group in
+            for id in targets {
+                let client = ManageClient(model: model, hostId: id)
+                group.addTask { @MainActor in
+                    let name = client.target?.name ?? id
+                    guard client.canEdit else {
+                        return McpV2SyncPeerResult(hostId: id, hostName: name, ok: false, status: "error", error: "设备离线或缺少完全访问权限")
+                    }
+                    do {
+                        let result: ImportReply = try await client.call("mcp.syncImport", ["payload": payload,
+                            "clientRequestId": .string(Self.newClientRequestId())], timeout: 60)
+                        return McpV2SyncPeerResult(hostId: id, hostName: name, ok: result.ok, status: result.status,
+                            targetInstanceId: result.targetInstanceId, missingKeys: result.missingKeys, canRemoteOAuth: result.canRemoteOAuth)
+                    } catch {
+                        return McpV2SyncPeerResult(hostId: id, hostName: name, ok: false, status: "error", error: "同步失败，请检查目标设备、权限与目录版本")
+                    }
+                }
+            }
+            var results: [String: McpV2SyncPeerResult] = [:]
+            for await result in group { results[result.hostId] = result }
+            return targets.compactMap { results[$0] }
+        }
     }
 }
