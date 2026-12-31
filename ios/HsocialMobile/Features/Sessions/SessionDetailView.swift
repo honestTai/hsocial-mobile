@@ -237,6 +237,8 @@ struct SessionDetailView: View {
 
                     SessionThreadView(
                         conversationKey: "\(hostId)|\(sessionId)",
+                        agentId: detail?.agentId ?? digest?.agentId ?? "codex",
+                        isRemote: viaHostId != nil,
                         entries: detail?.entries,
                         artifacts: detail?.artifacts ?? [],
                         collabSnapshots: collabSnapshots,
@@ -807,7 +809,7 @@ struct SessionDetailView: View {
                 StatusChip(text: "AI 已创建", tone: .attention)
                 Spacer(minLength: 4)
                 if busyReceiptToggle {
-                    SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 44)
+                    SquareSpinner(size: 16).frame(width: 44)
                 } else {
                     Toggle(receipt.name, isOn: Binding(
                         get: { receipt.enabled },
@@ -1100,9 +1102,8 @@ struct SessionDetailView: View {
         .padding(.vertical, 8)
         .frame(width: 248)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .background(Theme.card.opacity(0.9), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.line, lineWidth: 0.6))
-        .shadow(color: Color.black.opacity(0.14), radius: 24, y: 10)
+        .background(Theme.card.opacity(0.92), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.lineControl, lineWidth: 0.8))
     }
 
     private func menuRow(
@@ -1551,6 +1552,8 @@ struct ResolvedCollabSnapshot: Equatable {
 
 private struct SessionThreadView: View, Equatable {
     let conversationKey: String
+    let agentId: String
+    let isRemote: Bool
     let entries: [SessionEntry]?
     let artifacts: [SessionArtifact]
     let collabSnapshots: [String: ResolvedCollabSnapshot]
@@ -1578,6 +1581,8 @@ private struct SessionThreadView: View, Equatable {
 
     static func == (lhs: SessionThreadView, rhs: SessionThreadView) -> Bool {
         lhs.conversationKey == rhs.conversationKey
+            && lhs.agentId == rhs.agentId
+            && lhs.isRemote == rhs.isRemote
             && lhs.entries == rhs.entries
             && lhs.artifacts == rhs.artifacts
             && lhs.collabSnapshots == rhs.collabSnapshots
@@ -1651,16 +1656,22 @@ private struct SessionThreadView: View, Equatable {
 
                 if let changes, !changes.changedFiles.isEmpty { ChangesCard(changes: changes, onReview: onReview) }
                 if running && !hasPending && (retry != nil || lastBlock?.showsActivity != true) && search.isEmpty {
-                    HStack(spacing: 8) {
-                        SquareSpinner(size: 13, tint: retry == nil ? Theme.orange : Theme.warning)
+                    HStack(spacing: 10) {
+                        LogoOrbitLoader(
+                            size: 26,
+                            loading: true,
+                            tint: retry != nil ? Theme.warning : (isRemote ? Theme.orbitRemote : Theme.orange)
+                        ) {
+                            AgentMark(agentId: agentId, size: 15)
+                        }
                         Text(retry?.label ?? "思考中…")
-                            .font(.system(size: 14))
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(retry == nil ? Theme.workText : Theme.warning)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6)
                 }
             } else if loading {
-                SquareSpinner(size: 20, tint: Theme.ink3)
+                SquareSpinner(size: 46)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 84)
             } else {
@@ -2111,8 +2122,8 @@ private struct WorkGroupView: View, Equatable {
                     Spacer(minLength: 4)
 
                     if isRunning {
-                        HStack(spacing: 4) {
-                            SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+                        HStack(spacing: 5) {
+                            SquareSpinner(size: 15)
                             Text("\(runningTools.count) 项执行中")
                                 .font(.system(size: 11))
                                 .foregroundStyle(Theme.ink3)
@@ -2190,7 +2201,9 @@ private struct WorkGroupView: View, Equatable {
                 Spacer(minLength: 4)
 
                 if running {
-                    SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+                    Text("运行中")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.attentionText)
                 } else if failed {
                     Text("失败")
                         .font(.system(size: 11, weight: .medium))
@@ -2329,7 +2342,7 @@ private struct ApprovalDockView: View {
                     .buttonStyle(SecondaryRingButtonStyle(height: 48, radius: 15))
                     .accessibilityIdentifier("permission.reject")
                 Button { submit("allow_once") } label: {
-                    Group { if busy { SquareSpinner(size: 14, tint: Theme.onInkFill) } else { Text("允许本次") } }.frame(maxWidth: .infinity)
+                    Group { if busy { SquareSpinner(size: 18) } else { Text("允许本次") } }.frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle(height: 48, radius: 15))
                 .disabled(!canConfirm)
@@ -2360,7 +2373,6 @@ private struct ApprovalDockView: View {
         .padding(14)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.attentionDot, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.08), radius: 16, y: 4)
     }
 
     private func submit(_ decision: String) {

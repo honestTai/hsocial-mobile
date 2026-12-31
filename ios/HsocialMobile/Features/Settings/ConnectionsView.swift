@@ -81,7 +81,7 @@ struct ConnectionsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { Task { await measure() } } label: {
-                    if measuring { SquareSpinner(size: 13, tint: Theme.ink2) } else { Image(systemName: "arrow.clockwise") }
+                    if measuring { SquareSpinner(size: 16) } else { Image(systemName: "arrow.clockwise") }
                 }
                 .disabled(measuring).accessibilityLabel("重新检测延迟")
             }
@@ -259,7 +259,7 @@ struct ConnectionsView: View {
                 } label: {
                     HStack(spacing: 4) {
                         if model.isRefreshingOfficialRelays {
-                            SquareSpinner(size: 11, tint: Theme.ink2)
+                            SquareSpinner(size: 15)
                         } else {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 11.5, weight: .semibold))

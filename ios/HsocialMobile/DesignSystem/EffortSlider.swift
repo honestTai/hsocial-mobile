@@ -171,12 +171,11 @@ struct EffortSlider: View {
                                 .position(x: inset + usable * frac, y: geo.size.height / 2)
                         }
 
-                        // Elevated thumb
+                        // Flat high-contrast thumb (zero shadow)
                         Circle()
                             .fill(Theme.raised)
                             .frame(width: dragging ? 22 : 19, height: dragging ? 22 : 19)
-                            .overlay(Circle().stroke(Theme.ink.opacity(dragging ? 0.45 : 0.22), lineWidth: dragging ? 1.5 : 0.8))
-                            .shadow(color: Color.black.opacity(dragging ? 0.20 : 0.12), radius: dragging ? 6 : 3, y: 1.5)
+                            .overlay(Circle().stroke(Theme.ink.opacity(dragging ? 0.55 : 0.28), lineWidth: dragging ? 1.6 : 1.0))
                             .position(x: thumbX, y: geo.size.height / 2)
                             .animation(.snappy(duration: 0.14), value: dragging)
                             .animation(.snappy(duration: 0.16), value: activeIndex)

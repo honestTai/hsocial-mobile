@@ -230,7 +230,7 @@ struct WelcomeView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 36)
                                 .background(active ? Theme.raised : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .shadow(color: active ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(active ? Theme.line : Color.clear, lineWidth: 0.6))
                             }
                             .buttonStyle(.plain)
                         }

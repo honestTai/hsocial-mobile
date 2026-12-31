@@ -112,7 +112,7 @@ struct RemoteTerminalView: View {
         } else if terminals != nil {
             RemoteNotice(icon: "terminal", title: "没有打开的终端", detail: "在电脑上新开一个，断开手机后它会继续运行。", action: ("新建终端", { open(nil) }))
         } else {
-            SquareSpinner(size: 22, tint: .white).frame(maxWidth: .infinity, maxHeight: .infinity)
+            SquareSpinner(size: 46).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

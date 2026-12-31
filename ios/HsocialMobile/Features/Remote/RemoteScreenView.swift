@@ -124,8 +124,8 @@ struct RemoteScreenView: View {
         switch stream.phase {
         case .live: EmptyView()
         case .connecting(let note):
-            VStack(spacing: 12) {
-                SquareSpinner(size: 22, tint: .white)
+            VStack(spacing: 14) {
+                SquareSpinner(size: 46)
                 Text(note.isEmpty ? "正在连接…" : note).font(.system(size: 13.5)).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
             }
             .padding(24)

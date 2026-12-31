@@ -130,7 +130,7 @@ struct BotsView: View {
                         .padding(.horizontal, 16)
                 } else if autoCreating || (model.assistantServers.contains(where: \.usable) && !model.allOnlineHostsLoadedBots) {
                     HStack(spacing: 10) {
-                        SquareSpinner(size: 14, tint: Theme.ink3)
+                        SquareSpinner(size: 16)
                         Text(autoCreating ? "正在准备你的助理…" : "正在加载助理…")
                             .font(.system(size: 14))
                             .foregroundStyle(Theme.ink2)
@@ -352,7 +352,7 @@ struct AssistantsListSheet: View {
                     resolveDraft(item, decision: "approve")
                 } label: {
                     if isBusy {
-                        SquareSpinner(size: 12, tint: Theme.primaryLabel)
+                        SquareSpinner(size: 16)
                             .frame(maxWidth: .infinity)
                     } else {
                         Label(item.draft.isEmail ? "发送" : "批准", systemImage: item.draft.isEmail ? "paperplane" : "checkmark")
@@ -552,7 +552,7 @@ struct AssistantsListSheet: View {
             }
             Spacer(minLength: 4)
             Button { hireTemplate(tpl) } label: {
-                if busyTemplateId == tpl.id { SquareSpinner(size: 13, tint: Theme.ink3) } else { Text("创建") }
+                if busyTemplateId == tpl.id { SquareSpinner(size: 16) } else { Text("创建") }
             }
             .buttonStyle(PillButtonStyle())
             .disabled(busyTemplateId != nil || defaultHostForCreation == nil)

@@ -153,9 +153,8 @@ struct RemoteFloatingShortcutBar: View {
         .background(Color.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(.white.opacity(0.16), lineWidth: 0.75)
+                .stroke(.white.opacity(0.22), lineWidth: 0.85)
         )
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
     }
 
     private func shortcutKey(_ action: RemoteShortcutAction) -> some View {

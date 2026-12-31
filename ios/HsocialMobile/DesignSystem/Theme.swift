@@ -35,8 +35,10 @@ enum Theme {
     static let primaryLabel = Color(light: 0x1B1C1F, dark: 0xECECEE)
     static let controlTint = Color(light: 0x1B1C1F, lightAlpha: 0.05, dark: 0xECECEE, darkAlpha: 0.08)
 
-    // Attention orange（仅用于待审批 / 正在运行）
-    static let orange = Color(hex: 0xF2581B)
+    // Attention orange（品牌暖橙：默认 Loading 外圈光束 / 待审批 / 正在运行）
+    static let orange = Color(light: 0xF2581B, dark: 0xF96B32)
+    static let orbitRemote = Color(light: 0x2563EB, dark: 0x60A5FA)
+    static let brandTileBg = Color(light: 0x16161B, dark: 0x222228)
     static let attentionDot = Color(light: 0xFA5615, dark: 0xFA6E28)
     static let attentionText = Color(light: 0xC2410C, dark: 0xFB8A55)
     static let attentionTint = Color(light: 0xFFF4EE, dark: 0x2E211B)
@@ -229,20 +231,12 @@ struct GlassShapeModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let interactive: Bool
     var border: Color? = nil
-    var borderWidth: CGFloat = 0.5
+    var borderWidth: CGFloat = 0.7
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-                .overlay {
-                    if let border { shape.stroke(border, lineWidth: borderWidth) }
-                }
-        } else {
-            content
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(border ?? Theme.lineControl, lineWidth: borderWidth))
-        }
+        content
+            .background(Theme.card, in: shape)
+            .overlay(shape.stroke(border ?? Theme.lineControl, lineWidth: max(borderWidth, 0.7)))
     }
 }
 
@@ -380,30 +374,38 @@ struct AgentMark: View, Equatable {
     }
 }
 
-/// 30pt 白底细边 Agent 圆盘（无阴影，列表 120fps）。
+/// 30pt 扁平圆角方 Agent Logo 块（零阴影；运行中直接沿外圈点亮顺时针 Loading 光束，与桌面端 / Android 严格一致）。
 struct AgentDisc: View, Equatable {
     let agentId: String
     var size: CGFloat = 30
     var waiting: Bool = false
     var running: Bool = false
     var failed: Bool = false
+    var remote: Bool = false
     var cutoutColor: Color = Theme.app
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(Theme.card)
-                .overlay(Circle().stroke(Theme.line, lineWidth: 0.5))
+        let radius = max(7.0, size * 0.28)
+        let activeOrbit = running && !waiting
+
+        LogoOrbitLoader(
+            size: size,
+            loading: activeOrbit,
+            tint: remote ? Theme.orbitRemote : Theme.orange,
+            background: Theme.card,
+            borderColor: Theme.line,
+            cornerRadius: radius,
+            lineWidth: max(1.6, min(2.2, size * 0.062))
+        ) {
             AgentMark(agentId: agentId, size: size * 0.56)
         }
-        .frame(width: size, height: size)
         .overlay(alignment: .topTrailing) {
             if waiting {
                 Circle()
                     .fill(Theme.attentionDot)
                     .frame(width: 9, height: 9)
                     .overlay(Circle().stroke(cutoutColor, lineWidth: 2))
-                    .offset(x: 2, y: -2)
+                    .offset(x: 2.5, y: -2.5)
             } else if failed {
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.system(size: 11))
@@ -412,45 +414,6 @@ struct AgentDisc: View, Equatable {
                     .offset(x: 3, y: -3)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if running && !waiting {
-                SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
-                    .padding(2.5)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Theme.line, lineWidth: 0.5))
-                    .offset(x: 4, y: 3)
-            }
-        }
-    }
-}
-
-/// 呼吸三点（使用 TimelineView 驱动相位，避免折叠/展开 withAnimation 事务被 repeatForever 捕获导致垂直漂移）。
-struct TypingDots: View, Equatable {
-    var dotSize: CGFloat = 3.4
-    var color: Color = Theme.orange
-
-    static func == (lhs: TypingDots, rhs: TypingDots) -> Bool {
-        lhs.dotSize == rhs.dotSize && lhs.color == rhs.color
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2.2) {
-                ForEach(0..<3, id: \.self) { i in
-                    let raw = ((t - Double(i) * 0.16) / 1.1).truncatingRemainder(dividingBy: 1.0)
-                    let phase = raw < 0 ? raw + 1.0 : raw
-                    let wave = 0.5 - 0.5 * cos(phase * 2.0 * .pi)
-                    Circle()
-                        .fill(color)
-                        .frame(width: dotSize, height: dotSize)
-                        .opacity(0.28 + 0.72 * wave)
-                        .scaleEffect(0.84 + 0.24 * wave)
-                }
-            }
-            .frame(height: max(dotSize * 1.4, 8))
-        }
-        .fixedSize()
     }
 }
 
@@ -568,8 +531,7 @@ struct ToastBanner: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(Theme.raised, in: Capsule())
-        .overlay(Capsule().stroke(Theme.lineControl, lineWidth: 0.5))
-        .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
+        .overlay(Capsule().stroke(Theme.lineControl, lineWidth: 0.8))
     }
 }
 

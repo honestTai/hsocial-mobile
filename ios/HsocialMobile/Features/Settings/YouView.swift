@@ -607,7 +607,7 @@ struct YouView: View {
                             .foregroundStyle(Theme.ink)
                         Spacer()
                         if updater.isChecking {
-                            SquareSpinner(size: 13, tint: Theme.ink3)
+                            SquareSpinner(size: 16)
                         } else if let update = updater.available {
                             statusBadge("新版本 \(update.displayVersion)", dot: Theme.online, fg: Theme.successText, bg: Theme.okTint)
                         } else {
@@ -1071,7 +1071,7 @@ private struct FeedbackIssueSheet: View {
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 34)
                                     .background(active ? Theme.raised : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                    .shadow(color: active ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
+                                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(active ? Theme.line : Color.clear, lineWidth: 0.6))
                             }
                             .buttonStyle(.plain)
                         }

@@ -197,7 +197,7 @@ struct InboxView: View {
                                 quickResolveDraft(item, decision: "approve")
                             } label: {
                                 if isBusy {
-                                    SquareSpinner(size: 12, tint: Theme.primaryLabel)
+                                    SquareSpinner(size: 16)
                                 } else {
                                     Label("批准草稿", systemImage: "checkmark")
                                 }
@@ -283,7 +283,7 @@ struct InboxView: View {
                                     .buttonStyle(SecondaryRingButtonStyle(height: 44, radius: 14))
                                     .disabled(isBusy || !usable)
                                 Button { quickDecide(item, decision: "allow_once") } label: {
-                                    Group { if isBusy { SquareSpinner(size: 13, tint: Theme.onInkFill) } else { Text("允许一次") } }.frame(maxWidth: .infinity)
+                                    Group { if isBusy { SquareSpinner(size: 16) } else { Text("允许一次") } }.frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(InkButtonStyle(height: 44, radius: 14))
                                 .disabled(isBusy || !usable || model.targetInfo(hostId: item.hostId, viaHostId: item.viaHostId)?.canConfirmWrites != true)

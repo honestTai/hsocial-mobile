@@ -46,8 +46,8 @@ struct PluginAppHostView: View {
                 if !target.usable {
                     ContentUnavailableView("\(target.name) 离线", systemImage: "wifi.slash", description: Text("重新连接后可以继续使用插件。"))
                 } else if loading && appDescriptor == nil {
-                    VStack(spacing: 12) {
-                        SquareSpinner(size: 20, tint: Theme.ink3)
+                    VStack(spacing: 14) {
+                        SquareSpinner(size: 46)
                         Text("正在加载「\(navTitle)」…")
                             .font(.system(size: 13.5))
                             .foregroundStyle(Theme.ink3)

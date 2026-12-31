@@ -217,7 +217,7 @@ struct PairingFlowView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 if probingRelay {
-                                    SquareSpinner(size: 11, tint: Theme.ink2)
+                                    SquareSpinner(size: 15)
                                 } else {
                                     Image(systemName: "bolt.horizontal")
                                         .font(.system(size: 11))
@@ -266,7 +266,7 @@ struct PairingFlowView: View {
                 redeemShortCode()
             } label: {
                 if redeeming {
-                    SquareSpinner(size: 18, tint: Theme.ink2).frame(maxWidth: .infinity)
+                    SquareSpinner(size: 36).frame(maxWidth: .infinity)
                 } else {
                     Text("继续").frame(maxWidth: .infinity)
                 }
@@ -353,7 +353,7 @@ struct PairingFlowView: View {
                         PairCodeDigits(code: confirmCode(conn))
 
                         HStack(spacing: 8) {
-                            SquareSpinner(size: 13, tint: Theme.ink2)
+                            SquareSpinner(size: 16)
                             Text(confirmCode(conn) != nil ? "等待 \(link.hostName) 确认…" : "正在进行 Noise 端到端握手…")
                                 .font(.system(size: 14))
                                 .foregroundStyle(Theme.ink2)

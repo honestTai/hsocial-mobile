@@ -41,7 +41,7 @@ struct QuestionCard: View {
                     var out: [String: JSONValue] = [:]
                     for q in questions { if let a = draft(q).answer(q) { out[q.id] = a } }
                     submit(out)
-                } label: { Group { if busy { SquareSpinner(size: 14, tint: Theme.onInkFill) } else { Text("提交回答") } }.frame(maxWidth: .infinity) }
+                } label: { Group { if busy { SquareSpinner(size: 18) } else { Text("提交回答") } }.frame(maxWidth: .infinity) }
                     .buttonStyle(InkButtonStyle())
                     .disabled(!ready)
                     .accessibilityIdentifier("question.submit")
@@ -51,7 +51,6 @@ struct QuestionCard: View {
         .padding(14)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.attentionDot, lineWidth: 1))
-        .shadow(color: .black.opacity(0.08), radius: 16, y: 4)
     }
 
     private func submit(_ answers: [String: JSONValue]?) {

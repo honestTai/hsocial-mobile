@@ -336,7 +336,7 @@ struct NewSessionView: View {
             .accessibilityIdentifier("task.issue")
         } else if let loading {
             HStack(spacing: 8) {
-                SquareSpinner(size: 13, tint: Theme.ink3)
+                SquareSpinner(size: 16)
                 Text(loading)
             }
             .font(.system(size: 13.5))

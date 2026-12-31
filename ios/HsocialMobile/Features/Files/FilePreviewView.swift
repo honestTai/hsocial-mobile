@@ -58,8 +58,8 @@ struct FilePreviewView: View {
             Group {
                 switch state {
                 case .loading:
-                    VStack(spacing: 12) {
-                        SquareSpinner(size: 20, tint: Theme.ink3)
+                    VStack(spacing: 14) {
+                        SquareSpinner(size: 46)
                         Text("正在从「\(model.hostDisplayName(hostId: hostId, viaHostId: viaHostId))」安全读取文件…")
                             .font(.system(size: 13.5))
                             .foregroundStyle(Theme.ink3)
@@ -208,7 +208,7 @@ struct FilePreviewView: View {
                         .tint(Theme.orange)
                         .frame(maxWidth: 240)
                     HStack(spacing: 6) {
-                        SquareSpinner(size: 12, tint: Theme.orange)
+                        SquareSpinner(size: 16)
                         Text("正在下载 \(Int(exportProgress * 100))%…")
                             .font(.system(size: 12.5).monospacedDigit())
                             .foregroundStyle(Theme.ink2)

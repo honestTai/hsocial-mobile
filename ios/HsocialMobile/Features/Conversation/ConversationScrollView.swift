@@ -96,8 +96,7 @@ struct ConversationScrollContainer<Content: View>: View {
                         .foregroundStyle(Theme.ink)
                         .padding(.horizontal, 12)
                         .frame(height: 34)
-                        .glassCapsule(interactive: true)
-                        .shadow(color: Color.black.opacity(0.10), radius: 8, y: 3)
+                        .glassCapsule(interactive: true, border: Theme.lineControl, borderWidth: 0.75)
                     }
                     .buttonStyle(.plain)
                     .padding(.trailing, 16)

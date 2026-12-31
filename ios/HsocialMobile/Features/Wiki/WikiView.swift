@@ -55,8 +55,8 @@ struct WikiHubView: View {
 
             Group {
                 if loadingVaults && vaults.isEmpty {
-                    VStack(spacing: 12) {
-                        SquareSpinner(size: 20, tint: Theme.ink3)
+                    VStack(spacing: 14) {
+                        SquareSpinner(size: 46)
                         Text("正在读取知识库…")
                             .font(.system(size: 13.5))
                             .foregroundStyle(Theme.ink3)
@@ -293,7 +293,7 @@ struct WikiHubView: View {
 
                 if loadingContent && pages.isEmpty && searchResults == nil {
                     HStack(spacing: 10) {
-                        SquareSpinner(size: 16, tint: Theme.ink3)
+                        SquareSpinner(size: 18)
                         Text("正在加载词条…")
                             .font(.system(size: 13.5))
                             .foregroundStyle(Theme.ink3)
@@ -462,7 +462,7 @@ struct WikiHubView: View {
             VStack(spacing: 8) {
                 if loadingContent && rawItems.isEmpty {
                     HStack(spacing: 10) {
-                        SquareSpinner(size: 16, tint: Theme.ink3)
+                        SquareSpinner(size: 18)
                         Text("正在加载原稿…")
                             .font(.system(size: 13.5))
                             .foregroundStyle(Theme.ink3)
@@ -607,7 +607,7 @@ struct WikiPageDetailView: View {
         Group {
             if loading && page == nil {
                 VStack(spacing: 12) {
-                    SquareSpinner(size: 20, tint: Theme.ink3)
+                    SquareSpinner(size: 44)
                     Text("正在读取词条…").font(.system(size: 13.5)).foregroundStyle(Theme.ink3)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -734,7 +734,7 @@ struct WikiPageDetailView: View {
                         showDeleteConfirm = true
                     } label: {
                         if deleting {
-                            SquareSpinner(size: 14, tint: Theme.danger)
+                            SquareSpinner(size: 16, tint: Theme.danger)
                         } else {
                             Image(systemName: "trash")
                         }
@@ -891,7 +891,7 @@ struct WikiPageEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
-                        SquareSpinner(size: 15, tint: Theme.ink2)
+                        SquareSpinner(size: 16)
                     } else {
                         Button("保存") { Task { await save() } }
                             .disabled(!canSave)
@@ -959,7 +959,7 @@ struct WikiRawReaderSheet: View {
                 } else if let error {
                     ContentUnavailableView("无法读取原稿", systemImage: "exclamationmark.triangle", description: Text(error))
                 } else {
-                    SquareSpinner(size: 20, tint: Theme.ink3)
+                    SquareSpinner(size: 44)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -1022,7 +1022,7 @@ struct WikiIngestRawSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
-                        SquareSpinner(size: 15, tint: Theme.ink2)
+                        SquareSpinner(size: 16)
                     } else {
                         Button("保存") { Task { await submit() } }.disabled(!canSubmit)
                     }

@@ -2,11 +2,58 @@ import SwiftUI
 
 // 管理、遥控和个人页共用的组件：图标块、状态标签、分组卡片、开关行、统一圆角方形 Loading。
 
-/// 统一圆角方形流光加载指示器（对齐桌面端 `.ks-wf-sq-spinner` / `.ks-orbit-frame`）。
-/// 采用透明镂空蒙版，适配纯白卡片、暗色表面、实心按钮与毛玻璃等任意背景，并遵循减弱动态效果设置。
-struct SquareSpinner: View, Equatable {
-    var size: CGFloat = 14
-    var tint: Color = Theme.ink2
+/// hsocial 品牌几何小 `h` + 右上角橙色信号点（与桌面端 / Android 五端设计稿 32×32 坐标 1:1 严格一致）。
+struct HsocialHShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 32.0
+        let sy = rect.height / 32.0
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var p = Path()
+        p.move(to: pt(8.5, 7.5))
+        p.addLine(to: pt(12.7, 7.5))
+        p.addLine(to: pt(12.7, 14.7))
+        p.addCurve(to: pt(17.5, 12.6), control1: pt(13.8, 13.4), control2: pt(15.4, 12.6))
+        p.addCurve(to: pt(23.4, 18.7), control1: pt(21.0, 12.6), control2: pt(23.4, 14.9))
+        p.addLine(to: pt(23.4, 24.5))
+        p.addLine(to: pt(19.2, 24.5))
+        p.addLine(to: pt(19.2, 19.2))
+        p.addCurve(to: pt(16.3, 16.1), control1: pt(19.2, 17.3), control2: pt(18.1, 16.1))
+        p.addCurve(to: pt(12.7, 19.6), control1: pt(14.4, 16.1), control2: pt(12.7, 17.4))
+        p.addLine(to: pt(12.7, 24.5))
+        p.addLine(to: pt(8.5, 24.5))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct HsocialBrandMark: View, Equatable {
+    var size: CGFloat = 18
+    var foreground: Color = .white
+
+    var body: some View {
+        let dotDiameter = size * (5.4 / 32.0)
+        ZStack(alignment: .topLeading) {
+            HsocialHShape()
+                .fill(foreground)
+            Circle()
+                .fill(Color(hex: 0xFF5A14))
+                .frame(width: dotDiameter, height: dotDiameter)
+                .offset(
+                    x: size * ((22.8 - 2.7) / 32.0),
+                    y: size * ((9.2 - 2.7) / 32.0)
+                )
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 纯透明外圈顺时针圆角矩形光束叠加层（零阴影、零模糊光晕，贴合任意 Logo / 工具 / 按钮圆角外框）。
+struct OrbitPerimeterOverlay: View, Equatable {
+    var size: CGFloat = 30
+    var tint: Color = Theme.orange
     var secondaryTint: Color? = nil
     var cornerRadius: CGFloat? = nil
     var lineWidth: CGFloat? = nil
@@ -14,13 +61,17 @@ struct SquareSpinner: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spinning = false
 
-    static func == (lhs: SquareSpinner, rhs: SquareSpinner) -> Bool {
-        lhs.size == rhs.size && lhs.cornerRadius == rhs.cornerRadius && lhs.lineWidth == rhs.lineWidth
+    static func == (lhs: OrbitPerimeterOverlay, rhs: OrbitPerimeterOverlay) -> Bool {
+        lhs.size == rhs.size
+            && lhs.tint == rhs.tint
+            && lhs.secondaryTint == rhs.secondaryTint
+            && lhs.cornerRadius == rhs.cornerRadius
+            && lhs.lineWidth == rhs.lineWidth
     }
 
     var body: some View {
-        let radius = cornerRadius ?? max(2.8, size * 0.28)
-        let stroke = lineWidth ?? max(1.5, min(2.6, size * 0.145))
+        let radius = cornerRadius ?? max(4.2, size * 0.28)
+        let stroke = lineWidth ?? max(1.5, min(2.3, size * 0.068))
         let tip = secondaryTint ?? tint
 
         ZStack {
@@ -36,15 +87,15 @@ struct SquareSpinner: View, Equatable {
                 AngularGradient(
                     gradient: Gradient(stops: [
                         .init(color: .clear, location: 0.0),
-                        .init(color: .clear, location: 0.54),
-                        .init(color: tint.opacity(0.42), location: 0.72),
-                        .init(color: tint, location: 0.88),
+                        .init(color: .clear, location: 0.58),
+                        .init(color: tint.opacity(0.38), location: 0.74),
+                        .init(color: tint, location: 0.90),
                         .init(color: tip, location: 0.96),
                         .init(color: .clear, location: 1.0),
                     ]),
                     center: .center
                 )
-                .frame(width: size * 2.3, height: size * 2.3)
+                .frame(width: size * 2.35, height: size * 2.35)
                 .rotationEffect(.degrees(spinning ? 360 : 0))
                 .frame(width: size, height: size)
                 .mask(
@@ -53,13 +104,90 @@ struct SquareSpinner: View, Equatable {
                 )
                 .onAppear {
                     spinning = false
-                    withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
+                    withAnimation(.linear(duration: 1.25).repeatForever(autoreverses: false)) {
                         spinning = true
                     }
                 }
             }
         }
         .frame(width: size, height: size)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 五端统一「扁平圆角方 Logo + 外圈 Loading」容器（零阴影；空闲仅显示 0.5pt 细边，加载中直接沿外圈点亮顺时针光束）。
+struct LogoOrbitLoader<Content: View>: View {
+    var size: CGFloat = 32
+    var loading: Bool = true
+    var tint: Color = Theme.orange
+    var secondaryTint: Color? = nil
+    var background: Color = Theme.card
+    var borderColor: Color = Theme.line
+    var cornerRadius: CGFloat? = nil
+    var lineWidth: CGFloat? = nil
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let radius = cornerRadius ?? max(4.5, size * 0.28)
+        let stroke = lineWidth ?? max(1.5, min(2.3, size * 0.068))
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        ZStack {
+            shape.fill(background)
+            content()
+            if loading {
+                OrbitPerimeterOverlay(
+                    size: size,
+                    tint: tint,
+                    secondaryTint: secondaryTint,
+                    cornerRadius: radius,
+                    lineWidth: stroke
+                )
+            } else {
+                shape.strokeBorder(borderColor, lineWidth: 0.5)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+    }
+}
+
+/// 全局统一品牌 Logo 外圈 Loading（对应桌面端 `BrandOrbitLoader` / Android `BrandOrbitLoader`）。
+/// 深色扁平圆角方块内嵌 hsocial 几何 `h` 与信号橙点，外圈默认品牌暖橙顺时针光束（跨设备传 `Theme.orbitRemote`）。
+struct SquareSpinner: View, Equatable {
+    var size: CGFloat = 18
+    var tint: Color = Theme.orange
+    var secondaryTint: Color? = nil
+    var cornerRadius: CGFloat? = nil
+    var lineWidth: CGFloat? = nil
+
+    static func == (lhs: SquareSpinner, rhs: SquareSpinner) -> Bool {
+        lhs.size == rhs.size
+            && lhs.tint == rhs.tint
+            && lhs.secondaryTint == rhs.secondaryTint
+            && lhs.cornerRadius == rhs.cornerRadius
+            && lhs.lineWidth == rhs.lineWidth
+    }
+
+    var body: some View {
+        let box = max(size, 14)
+        let radius = cornerRadius ?? max(4.2, box * 0.28)
+        let stroke = lineWidth ?? max(1.5, min(2.3, box * 0.075))
+        let glyphSize = max(9.5, (box - stroke * 2) * 0.78)
+
+        LogoOrbitLoader(
+            size: box,
+            loading: true,
+            tint: tint,
+            secondaryTint: secondaryTint,
+            background: Theme.brandTileBg,
+            borderColor: .clear,
+            cornerRadius: radius,
+            lineWidth: stroke
+        ) {
+            HsocialBrandMark(size: glyphSize)
+        }
         .accessibilityHidden(true)
     }
 }

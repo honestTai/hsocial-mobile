@@ -172,22 +172,25 @@ struct HomeView: View {
                     showLiveTopology = true
                 } label: {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: "point.3.connected.trianglepath.dotted")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(hasLiveActivity ? Theme.orange : Theme.ink)
-                            .frame(width: 40, height: 40)
-                            .glassCapsule(interactive: true)
-                        if topoSummary.runningCount > 0 {
-                            SquareSpinner(size: 9, tint: Theme.orange, cornerRadius: 2.4, lineWidth: 1.4)
-                                .padding(2)
-                                .background(Theme.desk, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                .offset(x: 2, y: -1)
-                        } else if topoSummary.waitingCount > 0 {
+                        LogoOrbitLoader(
+                            size: 40,
+                            loading: topoSummary.runningCount > 0,
+                            tint: Theme.orange,
+                            background: Theme.card,
+                            borderColor: Theme.lineControl,
+                            cornerRadius: 12,
+                            lineWidth: 1.8
+                        ) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(hasLiveActivity ? Theme.orange : Theme.ink)
+                        }
+                        if topoSummary.runningCount == 0 && topoSummary.waitingCount > 0 {
                             Circle()
                                 .fill(Theme.attentionDot)
                                 .frame(width: 8, height: 8)
                                 .overlay(Circle().stroke(Theme.desk, lineWidth: 1.5))
-                                .offset(x: 1, y: -1)
+                                .offset(x: 2, y: -2)
                         }
                     }
                 }
@@ -657,6 +660,7 @@ private struct DeviceTree: View {
                 HomeConversationRow(
                     session: node.session,
                     depth: depth,
+                    isRemote: target.viaHostId != nil,
                     descendantCount: node.descendantCount,
                     anyDescendantRunning: node.anyDescendantRunning,
                     anyDescendantNeedsYou: node.anyDescendantNeedsYou,
@@ -719,7 +723,7 @@ private struct DeviceTree: View {
                 }
                 .foregroundStyle(Theme.ink)
             } else if target.usable {
-                SquareSpinner(size: 13, tint: Theme.ink3)
+                SquareSpinner(size: 16)
                 Text("正在读取文件夹…").foregroundStyle(Theme.ink3)
                 Spacer()
             } else {
@@ -904,6 +908,7 @@ private struct ScheduledDeviceTree: View {
                 HomeConversationRow(
                     session: node.session,
                     depth: depth,
+                    isRemote: target.viaHostId != nil,
                     descendantCount: node.descendantCount,
                     anyDescendantRunning: node.anyDescendantRunning,
                     anyDescendantNeedsYou: node.anyDescendantNeedsYou,
@@ -987,6 +992,7 @@ private struct HomeNeedsYouStrip: View {
 private struct HomeConversationRow: View, Equatable {
     let session: SessionDigest
     var depth: Int = 0
+    var isRemote: Bool = false
     var descendantCount: Int = 0
     var anyDescendantRunning: Bool = false
     var anyDescendantNeedsYou: Bool = false
@@ -998,6 +1004,7 @@ private struct HomeConversationRow: View, Equatable {
     static func == (lhs: HomeConversationRow, rhs: HomeConversationRow) -> Bool {
         lhs.session == rhs.session
             && lhs.depth == rhs.depth
+            && lhs.isRemote == rhs.isRemote
             && lhs.descendantCount == rhs.descendantCount
             && lhs.anyDescendantRunning == rhs.anyDescendantRunning
             && lhs.anyDescendantNeedsYou == rhs.anyDescendantNeedsYou
@@ -1005,6 +1012,7 @@ private struct HomeConversationRow: View, Equatable {
     }
 
     var body: some View {
+        let tileSize: CGFloat = depth > 0 ? 22 : 26
         HStack(spacing: 6) {
             Button(action: onOpen) {
                 HStack(spacing: 8) {
@@ -1014,7 +1022,13 @@ private struct HomeConversationRow: View, Equatable {
                             .foregroundStyle(Theme.faint)
                             .frame(width: 12)
                     }
-                    AgentMark(agentId: session.agentId, size: depth > 0 ? 14.5 : 17)
+                    LogoOrbitLoader(
+                        size: tileSize,
+                        loading: session.running && !session.needsYou,
+                        tint: isRemote ? Theme.orbitRemote : Theme.orange
+                    ) {
+                        AgentMark(agentId: session.agentId, size: depth > 0 ? 13 : 15)
+                    }
                     Text(session.title.isEmpty ? "未命名对话" : session.title)
                         .font(.system(size: depth > 0 ? 13.5 : 15))
                         .foregroundStyle(depth > 0 ? Theme.ink2 : Theme.ink)
@@ -1040,15 +1054,14 @@ private struct HomeConversationRow: View, Equatable {
                         if session.needsYou {
                             Text(session.pending.isEmpty ? "等你回答" : "等你批准").foregroundStyle(Theme.attentionText)
                         } else if session.running {
-                            HStack(spacing: 5) {
-                                SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+                            Group {
                                 if let p = session.planProgress {
                                     Text("\(p.done)/\(p.total) 步骤")
                                 } else {
                                     Text("运行中")
                                 }
                             }
-                            .foregroundStyle(Theme.attentionText)
+                            .foregroundStyle(isRemote ? Theme.orbitRemote : Theme.attentionText)
                         } else if session.tone == .failed {
                             Text("失败").foregroundStyle(Theme.dangerText)
                         } else {
@@ -1126,7 +1139,7 @@ private struct ActivityLabel: View {
                     Circle().fill(Theme.attentionDot).frame(width: 6, height: 6)
                     Text("\(waiting) 待处理").lineLimit(1)
                 } else {
-                    SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+                    SquareSpinner(size: 15)
                     Text("\(running) 运行中").lineLimit(1)
                 }
             }

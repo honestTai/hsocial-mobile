@@ -102,7 +102,7 @@ struct WikiQuickPickerSheet: View {
                 Group {
                     if loading {
                         VStack(spacing: 10) {
-                            SquareSpinner(size: 18, tint: Theme.ink3)
+                            SquareSpinner(size: 32)
                             Text("正在查询知识库…").font(.system(size: 13.5)).foregroundStyle(Theme.ink3)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -187,7 +187,7 @@ struct WikiQuickPickerSheet: View {
             }
             Spacer(minLength: 4)
             if busy {
-                SquareSpinner(size: 14, tint: Theme.orange)
+                SquareSpinner(size: 16)
             } else {
                 Image(systemName: "plus.circle")
                     .font(.system(size: 16))

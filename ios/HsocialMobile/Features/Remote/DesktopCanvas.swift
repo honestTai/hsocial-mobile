@@ -32,7 +32,22 @@ final class DesktopCanvasView: UIView, UIGestureRecognizerDelegate, UITextViewDe
     private var viewport = RemoteViewport()
     private var cursor = CGPoint.zero
     private var placed = false
-    private let cursorView = UIImageView(image: UIImage(systemName: "cursorarrow", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)))
+    private let cursorView = UIImageView(image: DesktopCanvasView.makeFlatCursorImage())
+
+    private static func makeFlatCursorImage() -> UIImage {
+        let size = CGSize(width: 24, height: 24)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            let outerCfg = UIImage.SymbolConfiguration(pointSize: 21, weight: .bold)
+            let innerCfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+            if let bg = UIImage(systemName: "cursorarrow", withConfiguration: outerCfg)?.withTintColor(.black, renderingMode: .alwaysOriginal) {
+                bg.draw(at: CGPoint(x: (size.width - bg.size.width) * 0.5, y: (size.height - bg.size.height) * 0.5))
+            }
+            if let fg = UIImage(systemName: "cursorarrow", withConfiguration: innerCfg)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                fg.draw(at: CGPoint(x: (size.width - fg.size.width) * 0.5, y: (size.height - fg.size.height) * 0.5))
+            }
+        }
+    }
     private var clicks = ClickCounter()
     private var dragging = false
     private var holdMoved = false
@@ -54,10 +69,6 @@ final class DesktopCanvasView: UIView, UIGestureRecognizerDelegate, UITextViewDe
         isMultipleTouchEnabled = true
         stream.layer.videoGravity = .resize
         layer.addSublayer(stream.layer)
-        cursorView.tintColor = .white
-        cursorView.layer.shadowOpacity = 1
-        cursorView.layer.shadowRadius = 1.5
-        cursorView.layer.shadowOffset = .zero
         addSubview(cursorView)
         accessibilityIdentifier = "remote.canvas"
         accessibilityLabel = "远端桌面"

@@ -699,7 +699,7 @@ struct BotDetailView: View {
                     resolveDraft(item, decision: "approve")
                 } label: {
                     if isBusy {
-                        SquareSpinner(size: 12, tint: Theme.onInkFill)
+                        SquareSpinner(size: 16)
                             .frame(maxWidth: .infinity)
                     } else {
                         Text("发送").frame(maxWidth: .infinity)
@@ -812,7 +812,7 @@ struct BotDetailView: View {
                     resolveDraft(item, decision: "approve")
                 } label: {
                     if isBusy {
-                        SquareSpinner(size: 12, tint: Theme.primaryLabel)
+                        SquareSpinner(size: 16)
                             .frame(maxWidth: .infinity)
                     } else {
                         Text("批准通过").frame(maxWidth: .infinity)
@@ -931,7 +931,7 @@ struct BotDetailView: View {
                             sendText(promptDraft, bot: bot)
                         } label: {
                             if sending {
-                                SquareSpinner(size: 14, tint: .white)
+                                SquareSpinner(size: 18)
                                     .frame(width: 34, height: 34)
                                     .background(Theme.orange, in: Circle())
                             } else {

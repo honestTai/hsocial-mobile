@@ -42,8 +42,8 @@ struct WikiLiveGraphSheet: View {
                 Theme.canvas.ignoresSafeArea()
 
                 if loading && sim == nil {
-                    VStack(spacing: 12) {
-                        SquareSpinner(size: 22, tint: Theme.orange)
+                    VStack(spacing: 14) {
+                        SquareSpinner(size: 46)
                         Text("正在构建知识关系图谱…")
                             .font(.system(size: 13.5))
                             .foregroundStyle(Theme.ink3)
@@ -445,12 +445,11 @@ struct WikiLiveGraphSheet: View {
                     .foregroundStyle(Theme.ink2)
                     .frame(width: 32, height: 32)
                     .background(Theme.card, in: Circle())
-                    .overlay(Circle().stroke(Theme.line, lineWidth: 0.5))
+                    .overlay(Circle().stroke(Theme.lineControl, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("适配全图")
         }
-        .shadow(color: Color.black.opacity(0.06), radius: 8, y: 2)
     }
 
     private func selectedNodeCard(_ node: WikiSimNode) -> some View {
@@ -487,8 +486,7 @@ struct WikiLiveGraphSheet: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.line, lineWidth: 0.6))
-        .shadow(color: Color.black.opacity(0.1), radius: 14, y: 4)
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.lineControl, lineWidth: 0.8))
     }
 
     private func loadGraph() async {

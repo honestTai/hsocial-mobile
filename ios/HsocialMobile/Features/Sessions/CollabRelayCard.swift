@@ -109,12 +109,12 @@ struct ToolRuntimeTile: View, Equatable {
                 )
 
             if loading && !failed {
-                SquareSpinner(
+                OrbitPerimeterOverlay(
                     size: size,
                     tint: runtime.ringColors.0,
                     secondaryTint: runtime.ringColors.1,
                     cornerRadius: size * 0.29,
-                    lineWidth: 1.6
+                    lineWidth: 1.65
                 )
             }
 
@@ -410,8 +410,8 @@ struct CollabRelayGroup: View, Equatable {
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if runningCount > 0 {
-                        HStack(spacing: 4) {
-                            SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+                        HStack(spacing: 5) {
+                            SquareSpinner(size: 15, tint: isDeviceGroup ? Theme.orbitRemote : Theme.orange)
                             Text("\(runningCount) 运行中")
                                 .font(.system(size: 11))
                                 .foregroundStyle(Theme.ink3)
@@ -573,8 +573,8 @@ struct CollabRelayCard: View, Equatable {
                 Spacer(minLength: 4)
 
                 if collab.isRunning {
-                    HStack(spacing: 4) {
-                        SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+                    HStack(spacing: 5) {
+                        SquareSpinner(size: 15, tint: collab.isDevice ? Theme.orbitRemote : Theme.orange)
                         CollabElapsedBadge(startedAt: collab.startedAt)
                     }
                 } else if let dur = collab.formattedDuration {
@@ -699,7 +699,7 @@ struct CollabProbePill: View, Equatable {
                 .lineLimit(1)
             Spacer(minLength: 4)
             if collab.isRunning {
-                SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+                SquareSpinner(size: 15, tint: collab.isDevice ? Theme.orbitRemote : Theme.orange)
             } else if let dur = collab.formattedDuration {
                 Text(dur)
                     .font(.system(size: 11).monospacedDigit())
@@ -761,7 +761,7 @@ struct CollabLiveDock: View {
 
             Spacer(minLength: 4)
 
-            SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+            SquareSpinner(size: 15, tint: collab.isDevice ? Theme.orbitRemote : Theme.orange)
             CollabElapsedBadge(startedAt: collab.startedAt)
 
             if canJump {

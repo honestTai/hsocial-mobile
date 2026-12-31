@@ -85,7 +85,7 @@ struct BotChatTimelineView<EmptyStage: View, FooterCards: View>: View {
 
                 if isMainRunning {
                     HStack(spacing: 8) {
-                        SquareSpinner(size: 11, tint: Theme.ink3, cornerRadius: 2.8, lineWidth: 1.5)
+                        SquareSpinner(size: 15)
                         Text(runningToolTitle?.isEmpty == false ? "正在执行：\(runningToolTitle!)…" : "思考中…")
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.ink3)

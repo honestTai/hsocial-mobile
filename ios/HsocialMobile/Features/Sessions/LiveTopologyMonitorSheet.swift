@@ -189,7 +189,7 @@ struct LiveTopologyMonitorSheet: View {
     private func statPill(label: String, value: Int, tint: Color, spinning: Bool) -> some View {
         HStack(spacing: 5) {
             if spinning {
-                SquareSpinner(size: 9.5, tint: tint, cornerRadius: 2.5, lineWidth: 1.4)
+                SquareSpinner(size: 14, tint: tint)
             } else {
                 Circle().fill(value > 0 ? tint : Theme.faint).frame(width: 6, height: 6)
             }
@@ -290,7 +290,13 @@ struct LiveTopologyMonitorSheet: View {
             selectedNodeKey = node.key
         } label: {
             HStack(alignment: .center, spacing: 10) {
-                AgentMark(agentId: node.agentId, size: 22)
+                LogoOrbitLoader(
+                    size: 30,
+                    loading: node.status == .running,
+                    tint: node.viaHostId != nil ? Theme.orbitRemote : Theme.orange
+                ) {
+                    AgentMark(agentId: node.agentId, size: 17)
+                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -358,15 +364,15 @@ struct LiveTopologyMonitorSheet: View {
             .background(Theme.attentionTint, in: Capsule())
 
         case .running:
-            HStack(spacing: 4) {
-                SquareSpinner(size: 9.5, tint: Theme.orange, cornerRadius: 2.5, lineWidth: 1.4)
-                Text("运行中")
-            }
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(Theme.orange)
-            .padding(.horizontal, 7)
-            .frame(height: 20)
-            .background(Theme.attentionTint, in: Capsule())
+            Text("运行中")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(node.viaHostId != nil ? Theme.orbitRemote : Theme.orange)
+                .padding(.horizontal, 7)
+                .frame(height: 20)
+                .background(
+                    (node.viaHostId != nil ? Theme.orbitRemote.opacity(0.12) : Theme.attentionTint),
+                    in: Capsule()
+                )
 
         case .error:
             HStack(spacing: 3) {
@@ -494,7 +500,7 @@ private struct LiveNodeInspectorSheet: View {
 
                         if loadingDetail && recentEntries.isEmpty {
                             HStack(spacing: 8) {
-                                SquareSpinner(size: 14, tint: Theme.ink3)
+                                SquareSpinner(size: 18)
                                 Text("正在同步节点最新动态…").font(.system(size: 13)).foregroundStyle(Theme.ink3)
                             }
                             .frame(maxWidth: .infinity)
@@ -552,7 +558,7 @@ private struct LiveNodeInspectorSheet: View {
                         } label: {
                             Group {
                                 if sending {
-                                    SquareSpinner(size: 13, tint: Theme.onInkFill)
+                                    SquareSpinner(size: 16)
                                 } else {
                                     Image(systemName: "arrow.up")
                                         .font(.system(size: 14, weight: .bold))

@@ -131,7 +131,7 @@ struct RemoteBrowserView: View {
         } else if let bad = feed.issue, feed.image == nil || bad.endsRemote {
             RemoteNotice(icon: "exclamationmark.circle", title: "画面已中断", detail: bad.message, action: ("重新读取", { feed.reset(); pageId = nil; run += 1 }))
         } else if feed.image == nil {
-            SquareSpinner(size: 22, tint: .white).frame(maxWidth: .infinity, maxHeight: .infinity)
+            SquareSpinner(size: 46).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             RemoteCanvas(image: feed.image, size: feed.size, mode: mode, enabled: writable, onClick: { p, right, clicks in
                 command("click_at", ["x": .number(p.x), "y": .number(p.y), "button": .string(right ? "right" : "left"), "clicks": .number(Double(clicks))])

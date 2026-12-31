@@ -26,7 +26,7 @@ struct WorktreeBanner: View {
                 } label: {
                     HStack(spacing: 4) {
                         if busy {
-                            SquareSpinner(size: 10, tint: Theme.ink2)
+                            SquareSpinner(size: 15)
                         } else {
                             Image(systemName: "trash")
                                 .font(.system(size: 10.5))
@@ -95,7 +95,7 @@ struct ProjectGitActionsSheetContent: View {
             Group {
                 if loading && status == nil {
                     VStack(spacing: 12) {
-                        SquareSpinner(size: 18, tint: Theme.ink3)
+                        SquareSpinner(size: 36)
                         Text("正在读取 Git 状态…").font(.system(size: 13.5)).foregroundStyle(Theme.ink3)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -188,7 +188,7 @@ struct ProjectGitActionsSheetContent: View {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { showCommitSheet = false } }
                     ToolbarItem(placement: .confirmationAction) {
                         if busyAction == "commit" {
-                            SquareSpinner(size: 14, tint: Theme.ink2)
+                            SquareSpinner(size: 16)
                         } else {
                             Button("确认提交") { Task { await doCommit() } }
                                 .disabled(commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || stagedFiles.isEmpty)
@@ -223,7 +223,7 @@ struct ProjectGitActionsSheetContent: View {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { showPrSheet = false } }
                     ToolbarItem(placement: .confirmationAction) {
                         if busyAction == "pr" {
-                            SquareSpinner(size: 14, tint: Theme.ink2)
+                            SquareSpinner(size: 16)
                         } else {
                             Button("创建 PR") { Task { await doCreatePr() } }
                                 .disabled(prTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -266,7 +266,7 @@ struct ProjectGitActionsSheetContent: View {
                 }
             } label: {
                 if busyAction == "file-\(f.path)" {
-                    SquareSpinner(size: 12, tint: Theme.ink3)
+                    SquareSpinner(size: 16)
                 } else {
                     Image(systemName: isStagedSection ? "minus.circle" : "plus.circle")
                         .font(.system(size: 16))
@@ -304,7 +304,7 @@ struct ProjectGitActionsSheetContent: View {
                 } label: {
                     HStack(spacing: 5) {
                         if busyAction == "push" {
-                            SquareSpinner(size: 11, tint: Theme.ink)
+                            SquareSpinner(size: 15)
                         } else {
                             Image(systemName: "arrow.up.circle").font(.system(size: 12.5, weight: .semibold))
                         }
@@ -501,7 +501,7 @@ private struct GitWorktreePatchView: View {
                     .textSelection(.enabled)
                 }
             } else {
-                SquareSpinner(size: 18, tint: Theme.ink3)
+                SquareSpinner(size: 36)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -550,7 +550,7 @@ struct WorktreesManageSheet: View {
         NavigationStack {
             Group {
                 if loading && worktrees.isEmpty {
-                    SquareSpinner(size: 18, tint: Theme.ink3)
+                    SquareSpinner(size: 36)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error, worktrees.isEmpty {
                     ContentUnavailableView("无法读取 Worktrees", systemImage: "exclamationmark.triangle", description: Text(error))
@@ -586,7 +586,7 @@ struct WorktreesManageSheet: View {
                                     pendingRemove = wt
                                 } label: {
                                     if busyPath == wt.path {
-                                        SquareSpinner(size: 13, tint: Theme.danger)
+                                        SquareSpinner(size: 16, tint: Theme.danger)
                                     } else {
                                         Image(systemName: "trash")
                                     }

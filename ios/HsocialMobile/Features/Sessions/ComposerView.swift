@@ -290,9 +290,8 @@ struct ComposerView: View {
             .background(Theme.composerCard, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(focused ? Theme.attentionRing : Theme.line, lineWidth: focused ? 0.9 : 0.6)
+                    .stroke(focused ? Theme.attentionRing : Theme.lineControl, lineWidth: focused ? 1.0 : 0.75)
             )
-            .shadow(color: Color.black.opacity(0.05), radius: 8, y: 2)
 
             // 底部单行状态条（设备 icon + 主机名 + 权限/项目 + 延迟/在线状态）
             if showFooter && !focused {
@@ -360,7 +359,7 @@ struct ComposerView: View {
             } label: {
                 Group {
                     if sending {
-                        SquareSpinner(size: 14, tint: Theme.ink3)
+                        SquareSpinner(size: 18)
                     } else {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15.5, weight: .semibold))
@@ -426,8 +425,7 @@ struct ModelPickerPopover: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .background(Theme.card.opacity(0.86), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.line, lineWidth: 0.6))
-        .shadow(color: Color.black.opacity(0.14), radius: 26, y: 10)
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.lineControl, lineWidth: 0.8))
     }
 
     private var content: some View {

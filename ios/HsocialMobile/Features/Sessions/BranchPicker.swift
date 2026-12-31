@@ -60,7 +60,7 @@ struct BranchPicker: View {
                             }
                         }
                     }
-                } else if busy { SquareSpinner(size: 16, tint: Theme.ink3) }
+                } else if busy { SquareSpinner(size: 18) }
             }
             .scrollContentBackground(.hidden).background(Theme.desk.ignoresSafeArea())
             .disabled(busy)
@@ -221,7 +221,7 @@ struct GitReviewView: View {
                 footer: { Text(changes.limited ? "只显示前 200 项中的已跟踪文件。" : "仅显示已跟踪文件的改动。") }
             }
             .scrollContentBackground(.hidden).background(Theme.desk.ignoresSafeArea())
-        } else { SquareSpinner(size: 18, tint: Theme.ink3) }
+        } else { SquareSpinner(size: 32) }
     }
 }
 
@@ -261,7 +261,7 @@ private struct GitPatchView: View {
                         }
                     }.textSelection(.enabled)
                 }
-            } else { SquareSpinner(size: 18, tint: Theme.ink3) }
+            } else { SquareSpinner(size: 32) }
             Spacer(minLength: 0)
         }
         .navigationTitle((file.path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)

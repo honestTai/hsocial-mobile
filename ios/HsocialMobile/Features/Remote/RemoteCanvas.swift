@@ -119,11 +119,15 @@ struct RemoteCanvas: View {
                 }
                 if mode == .trackpad, enabled, image != nil, let cursor {
                     let p = viewport.viewPoint(cursor)
-                    Image(systemName: "cursorarrow")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black, radius: 1.5)
-                        .offset(x: p.x - 3, y: p.y - 2)
+                    ZStack {
+                        Image(systemName: "cursorarrow")
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(.black)
+                        Image(systemName: "cursorarrow")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .offset(x: p.x - 3, y: p.y - 2)
                         .allowsHitTesting(false)
                 }
                 if let ripple {
