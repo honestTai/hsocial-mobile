@@ -125,7 +125,7 @@ struct RemoteScreenView: View {
         case .live: EmptyView()
         case .connecting(let note):
             VStack(spacing: 12) {
-                ProgressView().tint(.white)
+                SquareSpinner(size: 22, tint: .white)
                 Text(note.isEmpty ? "正在连接…" : note).font(.system(size: 13.5)).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center)
             }
             .padding(24)

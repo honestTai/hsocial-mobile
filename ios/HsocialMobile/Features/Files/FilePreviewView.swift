@@ -12,10 +12,14 @@ struct FilePreviewView: View {
     let viaHostId: String?
     let target: String
     let displayName: String
+    var sessionId: String? = nil
+    var worktreePath: String? = nil
+    var projectId: String? = nil
 
     private enum LoadState {
         case loading
         case ready(PreparedFilePreview)
+        case tooLarge(FilePreviewTooLargeInfo)
         case failed(String)
     }
 
@@ -25,6 +29,8 @@ struct FilePreviewView: View {
     @State private var shareFileURL: URL?
     @State private var showShareSheet = false
     @State private var downloading = false
+    @State private var exportProgress: Double = 0
+    @State private var exportItem: InboxFile? = nil
     @State private var shareError: String?
     @State private var loadGeneration = 0
     @State private var activeTempURLs: [URL] = []
@@ -53,12 +59,15 @@ struct FilePreviewView: View {
                 switch state {
                 case .loading:
                     VStack(spacing: 12) {
-                        ProgressView()
+                        SquareSpinner(size: 20, tint: Theme.ink3)
                         Text("正在从「\(model.hostDisplayName(hostId: hostId, viaHostId: viaHostId))」安全读取文件…")
                             .font(.system(size: 13.5))
                             .foregroundStyle(Theme.ink3)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                case .tooLarge(let info):
+                    tooLargeDownloadView(info)
 
                 case .failed(let message):
                     VStack(spacing: 12) {
@@ -122,7 +131,10 @@ struct FilePreviewView: View {
                 hostId: hostId,
                 viaHostId: viaHostId,
                 target: target,
-                forceRefresh: forceRefresh
+                forceRefresh: forceRefresh,
+                sessionId: sessionId,
+                worktreePath: worktreePath,
+                projectId: projectId
             )
             try Task.checkCancellation()
             guard gen == loadGeneration else { return }
@@ -156,9 +168,106 @@ struct FilePreviewView: View {
             }
         } catch is CancellationError {
             return
+        } catch let remoteError as RemoteError {
+            guard gen == loadGeneration else { return }
+            if let info = remoteError.tooLargeInfo {
+                exportItem = nil
+                exportProgress = 0
+                state = .tooLarge(info)
+            } else {
+                state = .failed(remoteError.localizedDescription)
+            }
         } catch {
             guard gen == loadGeneration else { return }
             state = .failed(error.localizedDescription)
+        }
+    }
+
+    private func tooLargeDownloadView(_ info: FilePreviewTooLargeInfo) -> some View {
+        VStack(spacing: 16) {
+            IconTile(systemName: "arrow.down.doc.fill", color: Theme.orange, size: 54)
+            VStack(spacing: 6) {
+                Text(info.name)
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                Text("\(ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file)) · 超过 8 MB 跨设备即时预览上限")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.ink3)
+            }
+            Text("可通过端到端加密通道将原文件分块下载到本机，支持断点续传与 SHA-256 完整性校验。")
+                .font(.system(size: 13.5))
+                .foregroundStyle(Theme.ink2)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+
+            if downloading {
+                VStack(spacing: 8) {
+                    ProgressView(value: exportProgress)
+                        .tint(Theme.orange)
+                        .frame(maxWidth: 240)
+                    HStack(spacing: 6) {
+                        SquareSpinner(size: 12, tint: Theme.orange)
+                        Text("正在下载 \(Int(exportProgress * 100))%…")
+                            .font(.system(size: 12.5).monospacedDigit())
+                            .foregroundStyle(Theme.ink2)
+                    }
+                }
+                .padding(.top, 4)
+            } else {
+                Button {
+                    Haptics.tap()
+                    Task { await downloadOversizedFile(info) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 15))
+                        Text(exportItem == nil ? "下载并保存 / 分享" : "继续断点续传")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                    .foregroundStyle(Theme.onInkFill)
+                    .padding(.horizontal, 22)
+                    .frame(height: 44)
+                    .background(Theme.inkFill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func downloadOversizedFile(_ info: FilePreviewTooLargeInfo) async {
+        guard !downloading else { return }
+        downloading = true
+        defer { downloading = false }
+        do {
+            let item: InboxFile
+            if let existing = exportItem {
+                item = existing
+            } else {
+                let opened = try await model.openExportTransfer(
+                    hostId: hostId,
+                    viaHostId: viaHostId,
+                    target: info.downloadTarget,
+                    sessionId: sessionId,
+                    worktreePath: worktreePath,
+                    projectId: projectId
+                )
+                exportItem = opened
+                item = opened
+            }
+            let url = try await model.downloadExportTransfer(
+                hostId: hostId,
+                viaHostId: viaHostId,
+                item: item
+            ) { pct in
+                Task { @MainActor in exportProgress = pct }
+            }
+            shareFileURL = url
+            showShareSheet = true
+        } catch {
+            shareError = error.localizedDescription
         }
     }
 

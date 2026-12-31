@@ -195,7 +195,7 @@ struct DeviceSchedulesView: View {
                     .padding(.vertical, 60)
                 } else {
                     VStack(spacing: 12) {
-                        ProgressView()
+                        SquareSpinner(size: 20, tint: Theme.ink3)
                         Text("正在读取 \(target.name) 的定时任务…").font(.system(size: 14)).foregroundStyle(Theme.ink3)
                     }
                     .frame(maxWidth: .infinity)
@@ -261,7 +261,7 @@ struct DeviceSchedulesView: View {
                          color: snap.settings.pausedAll ? Theme.ink3 : Theme.ok, size: 38)
             } trail: {
                 if busyKey == "pauseAll" {
-                    ProgressView().controlSize(.small).frame(width: 52)
+                    SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 52)
                 } else {
                     Toggle("启用此设备调度", isOn: Binding(
                         get: { !snap.settings.pausedAll },
@@ -375,7 +375,7 @@ struct DeviceSchedulesView: View {
                 .buttonStyle(.plain)
 
                 if busyKey == job.id {
-                    ProgressView().controlSize(.small).frame(width: 52, height: 32)
+                    SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 52, height: 32)
                 } else {
                     Toggle(job.name, isOn: Binding(
                         get: { job.enabled },
@@ -583,7 +583,7 @@ private struct ScheduleJobDetailSheet: View {
                         } else if let errorText {
                             Text(errorText).font(.system(size: 13.5)).foregroundStyle(Theme.attentionText).padding(16)
                         } else {
-                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 28)
+                            SquareSpinner(size: 18, tint: Theme.ink3).frame(maxWidth: .infinity).padding(.vertical, 28)
                         }
                     }
 
@@ -786,7 +786,7 @@ struct ScheduleEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving { ProgressView() } else {
+                    if saving { SquareSpinner(size: 15, tint: Theme.ink2) } else {
                         Button("保存") { Task { await save() } }.disabled(!canSave)
                     }
                 }

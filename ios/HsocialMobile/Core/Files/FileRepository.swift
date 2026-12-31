@@ -5,6 +5,17 @@ struct FileRequest: Hashable {
     let viaHostId: String?
     let target: String
     let original: Bool
+    var sessionId: String? = nil
+    var worktreePath: String? = nil
+    var projectId: String? = nil
+}
+
+extension Dictionary where Key == String, Value == JSONValue {
+    mutating func setFileScope(sessionId: String?, worktreePath: String?, projectId: String?) {
+        self["sessionId"] = sessionId.map(JSONValue.string)
+        self["worktreePath"] = worktreePath.map(JSONValue.string)
+        self["projectId"] = projectId.map(JSONValue.string)
+    }
 }
 
 typealias FilePayloadCache = BoundedLRU<FileRequest, (revision: Double?, payload: RemoteFilePayload)>

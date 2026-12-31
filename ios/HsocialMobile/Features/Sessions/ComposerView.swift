@@ -38,6 +38,7 @@ struct ComposerView: View {
     var onStop: (() -> Void)? = nil
     var onQuickAction: ((String) -> Void)? = nil
     var onDelegateSubAgent: (() -> Void)? = nil
+    var onOpenWikiPicker: ((_ initialQuery: String) -> Void)? = nil
 
     @FocusState private var focused: Bool
     @State private var askFull = false
@@ -68,6 +69,37 @@ struct ComposerView: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.ink2)
                     .padding(.horizontal, 14)
+                    .padding(.top, 8)
+                }
+                if let wikiQuery = WikiQuickTrigger.detect(in: text), let onOpenWikiPicker, isConnected {
+                    HStack(spacing: 8) {
+                        Button {
+                            Haptics.tap()
+                            focused = false
+                            KeyboardHelper.dismiss()
+                            onOpenWikiPicker(wikiQuery)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "books.vertical.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(Theme.orange)
+                                Text(wikiQuery.isEmpty ? "从知识库 Wiki 引用词条…" : "在 Wiki 搜索「\(wikiQuery)」…")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(Theme.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Theme.faint)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Theme.attentionRing, lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
                     .padding(.top, 8)
                 }
                 ZStack(alignment: .topLeading) {
@@ -115,6 +147,18 @@ struct ComposerView: View {
                                     .disabled(!canConfirmWrites)
                                 Button { files.inbox = true } label: { Label("从设备收件箱选择", systemImage: "tray") }
                             }.disabled(!isConnected || files.progress != nil || files.files.count >= 6)
+                        }
+                        if let onOpenWikiPicker, isConnected {
+                            Section {
+                                Button {
+                                    Haptics.tap()
+                                    focused = false
+                                    KeyboardHelper.dismiss()
+                                    onOpenWikiPicker("")
+                                } label: {
+                                    Label("引用 Wiki 词条 (@wiki)", systemImage: "books.vertical")
+                                }
+                            }
                         }
                         if let onDelegateSubAgent {
                             Section {
@@ -316,7 +360,7 @@ struct ComposerView: View {
             } label: {
                 Group {
                     if sending {
-                        ProgressView().controlSize(.mini).tint(Theme.ink3)
+                        SquareSpinner(size: 14, tint: Theme.ink3)
                     } else {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15.5, weight: .semibold))
@@ -345,6 +389,8 @@ struct ModelPickerPopover: View {
     var switchNote: String? = nil
     /// 浮层高度有限，内容放不下时改为滚动。
     var scrolls: Bool = false
+    /// 在独立 Sheet 中展示时可隐藏底部重复的「完成」栏（由导航栏提供）。
+    var showFooterBar: Bool = true
     var onApply: () -> Void
     var onDismiss: () -> Void
 
@@ -495,23 +541,25 @@ struct ModelPickerPopover: View {
                     .buttonStyle(.plain)
                 }
 
-                Divider().background(Theme.lineSubtle)
+                if showFooterBar {
+                    Divider().background(Theme.lineSubtle)
 
-                HStack {
-                    Text(currentModel?.name ?? (selectedModelId.isEmpty ? "默认模型" : selectedModelId))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.ink3)
-                        .lineLimit(1)
-                    Spacer()
-                    Button("完成") {
-                        Haptics.tap()
-                        onDismiss()
+                    HStack {
+                        Text(currentModel?.name ?? (selectedModelId.isEmpty ? "默认模型" : selectedModelId))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.ink3)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("完成") {
+                            Haptics.tap()
+                            onDismiss()
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
                     }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
                 }
-                .padding(.horizontal, 16)
-                .frame(height: 36)
             }
         }
     }
@@ -581,7 +629,7 @@ struct ModelPickerPopover: View {
 
 }
 
-/// 兼容旧 Sheet 入口（如新建会话页）。
+/// 统一的底部弹出模型与思考强度选择 Sheet（新建会话页与进行中会话页共用，避免键盘或安全区导致浮层错位）。
 struct ModelPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     let agents: [AgentInfo]
@@ -589,6 +637,7 @@ struct ModelPickerSheet: View {
     @Binding var selectedModelId: String
     @Binding var selectedEffort: String?
     var allowAgentSwitch: Bool = true
+    var switchNote: String? = nil
     var onApply: (() -> Void)? = nil
 
     var body: some View {
@@ -600,6 +649,8 @@ struct ModelPickerSheet: View {
                     selectedModelId: $selectedModelId,
                     selectedEffort: $selectedEffort,
                     allowAgentSwitch: allowAgentSwitch,
+                    switchNote: switchNote,
+                    showFooterBar: false,
                     onApply: { onApply?() },
                     onDismiss: { dismiss() }
                 )
@@ -615,6 +666,7 @@ struct ModelPickerSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 

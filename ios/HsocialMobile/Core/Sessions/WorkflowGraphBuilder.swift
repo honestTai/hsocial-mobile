@@ -184,7 +184,7 @@ enum WorkflowGraphBuilder {
         return summary.remoteOrigin?.sessionId == parentSession.id && hostCtx.resolve(summary.remoteOrigin?.hostId) == hostCtx.executionHostId
     }
 
-    fileprivate static func modelLabel(_ modelId: String?, _ effort: String?) -> String? {
+    static func modelLabel(_ modelId: String?, _ effort: String?) -> String? {
         guard var base = modelId?.trimmingCharacters(in: .whitespacesAndNewlines),
               !["", "default", "inherit"].contains(base.lowercased()) else { return nil }
         if !base.hasSuffix("/"), let short = base.split(separator: "/").last { base = String(short) }

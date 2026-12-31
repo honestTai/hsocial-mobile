@@ -549,12 +549,12 @@ struct WorkflowTopologySheet: View {
                             .lineLimit(5)
                     } else if node.sessionId == nil {
                         HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
+                            SquareSpinner(size: 13, tint: Theme.ink3)
                             Text("正在建立子会话…").font(.system(size: 13)).foregroundStyle(Theme.ink3)
                         }
                     } else {
                         HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
+                            SquareSpinner(size: 13, tint: Theme.ink3)
                             Text("正在同步节点实时日志…").font(.system(size: 13)).foregroundStyle(Theme.ink3)
                         }
                     }
@@ -579,7 +579,7 @@ struct WorkflowTopologySheet: View {
                             Task { await sendFollowUp(node: node, route: route, sessionId: sid) }
                         } label: {
                             if sendingFollowUp {
-                                ProgressView().controlSize(.small).tint(Theme.onInkFill)
+                                SquareSpinner(size: 13, tint: Theme.onInkFill)
                             } else {
                                 Image(systemName: "arrow.up")
                                     .font(.system(size: 14, weight: .bold))
@@ -2136,7 +2136,7 @@ struct WorkflowStatusBadgeView: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let sec = elapsedSeconds(at: ctx.date)
                 HStack(spacing: 4) {
-                    Circle().fill(scope == "local" ? Theme.orange : Theme.link).frame(width: 5.5, height: 5.5)
+                    SquareSpinner(size: 10, tint: scope == "local" ? Theme.orange : Theme.link, cornerRadius: 2.8, lineWidth: 1.5)
                     Text(sec > 0 ? "运行中 \(sec)s" : "运行中").monospacedDigit()
                 }
                 .font(.system(size: 10, weight: .semibold))

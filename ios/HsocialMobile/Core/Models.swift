@@ -372,6 +372,13 @@ struct SessionDigest: Codable, Hashable, Identifiable {
     var archived: Bool? = nil
     var failed: Bool? = nil
     var pendingCount: Int? = nil
+    var worktreePath: String? = nil
+    var worktreeBranch: String? = nil
+    var worktreeRemoved: Bool? = nil
+    var sourceHostId: String? = nil
+    var sourceSessionId: String? = nil
+    var targetHostId: String? = nil
+    var targetSessionId: String? = nil
 
     var openQuestions: Int { questionCount ?? 0 }
     var needsYou: Bool { !pending.isEmpty || openQuestions > 0 }
@@ -866,6 +873,9 @@ struct SessionDetail: Codable, Hashable, Identifiable {
     var archived: Bool? = nil
     var collabs: [CollabMeta]? = nil
     var remoteOrigin: RemoteOriginRef? = nil
+    var worktreePath: String? = nil
+    var worktreeBranch: String? = nil
+    var worktreeRemoved: Bool? = nil
 
     var activeCollab: ActiveCollabSummary? {
         guard let list = collabs else { return nil }

@@ -26,6 +26,7 @@ struct HomeView: View {
     @State private var refreshTick = 0
     @State private var showUpdateSheet = false
     @State private var showDemoWorkbench = false
+    @State private var showLiveTopology = false
     @State private var sessionScope: HomeSessionScope = .normal
 
     private var selectedScope: HomeSessionScope {
@@ -147,15 +148,53 @@ struct HomeView: View {
         .sheet(isPresented: $showDemoWorkbench) {
             DemoWorkbenchView(onStartPairing: onAddComputer)
         }
+        .sheet(isPresented: $showLiveTopology) {
+            LiveTopologyMonitorSheet { hostId, viaHostId, sessionId in
+                path.append(.session(hostId: hostId, viaHostId: viaHostId, sessionId: sessionId))
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        let topoSummary = model.liveTopologySnapshot(scope: .live)
+        let hasLiveActivity = topoSummary.runningCount > 0 || topoSummary.waitingCount > 0
+        return HStack(spacing: 10) {
             Text("对话")
                 .font(.system(size: 30, weight: .bold))
                 .foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            if !model.hosts.isEmpty {
+                Button {
+                    Haptics.tap()
+                    showLiveTopology = true
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(hasLiveActivity ? Theme.orange : Theme.ink)
+                            .frame(width: 40, height: 40)
+                            .glassCapsule(interactive: true)
+                        if topoSummary.runningCount > 0 {
+                            SquareSpinner(size: 9, tint: Theme.orange, cornerRadius: 2.4, lineWidth: 1.4)
+                                .padding(2)
+                                .background(Theme.desk, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .offset(x: 2, y: -1)
+                        } else if topoSummary.waitingCount > 0 {
+                            Circle()
+                                .fill(Theme.attentionDot)
+                                .frame(width: 8, height: 8)
+                                .overlay(Circle().stroke(Theme.desk, lineWidth: 1.5))
+                                .offset(x: 1, y: -1)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("全局实时拓扑")
+                .accessibilityIdentifier("home.liveTopology")
+            }
             GlassCircleButton(systemName: "magnifyingglass", size: 40, action: onSearch)
                 .accessibilityLabel("搜索")
                 .accessibilityIdentifier("home.search")
@@ -680,7 +719,7 @@ private struct DeviceTree: View {
                 }
                 .foregroundStyle(Theme.ink)
             } else if target.usable {
-                ProgressView().controlSize(.small)
+                SquareSpinner(size: 13, tint: Theme.ink3)
                 Text("正在读取文件夹…").foregroundStyle(Theme.ink3)
                 Spacer()
             } else {
@@ -1002,7 +1041,7 @@ private struct HomeConversationRow: View, Equatable {
                             Text(session.pending.isEmpty ? "等你回答" : "等你批准").foregroundStyle(Theme.attentionText)
                         } else if session.running {
                             HStack(spacing: 5) {
-                                TypingDots(dotSize: 3)
+                                SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
                                 if let p = session.planProgress {
                                     Text("\(p.done)/\(p.total) 步骤")
                                 } else {
@@ -1087,7 +1126,7 @@ private struct ActivityLabel: View {
                     Circle().fill(Theme.attentionDot).frame(width: 6, height: 6)
                     Text("\(waiting) 待处理").lineLimit(1)
                 } else {
-                    TypingDots(dotSize: 3)
+                    SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
                     Text("\(running) 运行中").lineLimit(1)
                 }
             }

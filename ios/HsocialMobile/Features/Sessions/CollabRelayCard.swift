@@ -108,9 +108,14 @@ struct ToolRuntimeTile: View, Equatable {
                         .stroke(failed ? Theme.dangerBorder : Theme.lineSubtle, lineWidth: 0.5)
                 )
 
-            if loading && !failed && !reduceMotion {
-                OrbitalMicroArc(colorA: runtime.ringColors.0, colorB: runtime.ringColors.1)
-                    .frame(width: size + 4, height: size + 4)
+            if loading && !failed {
+                SquareSpinner(
+                    size: size,
+                    tint: runtime.ringColors.0,
+                    secondaryTint: runtime.ringColors.1,
+                    cornerRadius: size * 0.29,
+                    lineWidth: 1.6
+                )
             }
 
             if failed {
@@ -191,33 +196,6 @@ struct ToolRuntimeTile: View, Equatable {
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(Theme.ink2)
         }
-    }
-}
-
-/// 轻量贴边旋转微弧（纯 rotationEffect，30fps Canvas 零布局重排）。
-private struct OrbitalMicroArc: View {
-    let colorA: Color
-    let colorB: Color
-    @State private var spinning = false
-
-    var body: some View {
-        Circle()
-            .trim(from: 0.0, to: 0.34)
-            .stroke(
-                AngularGradient(
-                    gradient: Gradient(colors: [colorA.opacity(0), colorA, colorB]),
-                    center: .center,
-                    startAngle: .degrees(0),
-                    endAngle: .degrees(125)
-                ),
-                style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
-            )
-            .rotationEffect(.degrees(spinning ? 360 : 0))
-            .onAppear {
-                withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
-                    spinning = true
-                }
-            }
     }
 }
 
@@ -433,7 +411,7 @@ struct CollabRelayGroup: View, Equatable {
                     Spacer(minLength: 4)
                     if runningCount > 0 {
                         HStack(spacing: 4) {
-                            TypingDots(dotSize: 2.5)
+                            SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
                             Text("\(runningCount) 运行中")
                                 .font(.system(size: 11))
                                 .foregroundStyle(Theme.ink3)
@@ -596,7 +574,7 @@ struct CollabRelayCard: View, Equatable {
 
                 if collab.isRunning {
                     HStack(spacing: 4) {
-                        TypingDots(dotSize: 2.3)
+                        SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
                         CollabElapsedBadge(startedAt: collab.startedAt)
                     }
                 } else if let dur = collab.formattedDuration {
@@ -721,7 +699,7 @@ struct CollabProbePill: View, Equatable {
                 .lineLimit(1)
             Spacer(minLength: 4)
             if collab.isRunning {
-                TypingDots(dotSize: 2.4)
+                SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
             } else if let dur = collab.formattedDuration {
                 Text(dur)
                     .font(.system(size: 11).monospacedDigit())
@@ -783,7 +761,7 @@ struct CollabLiveDock: View {
 
             Spacer(minLength: 4)
 
-            TypingDots(dotSize: 2.3)
+            SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
             CollabElapsedBadge(startedAt: collab.startedAt)
 
             if canJump {

@@ -227,7 +227,7 @@ struct SubAgentDelegateSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if submitting {
-                        ProgressView()
+                        SquareSpinner(size: 14, tint: Theme.ink3)
                     } else {
                         Button(copies > 1 ? "并行启动 ×\(copies)" : "启动子智能体") {
                             Task { await submit() }

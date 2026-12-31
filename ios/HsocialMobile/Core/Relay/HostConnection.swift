@@ -6,9 +6,9 @@ import Observation
 struct RemoteError: LocalizedError, CustomStringConvertible, CustomDebugStringConvertible {
     let code: String
     let message: String
-    let detail: [String: JSONValue]?
+    let detail: JSONValue?
 
-    init(code: String, message: String, detail: [String: JSONValue]? = nil) {
+    init(code: String, message: String, detail: JSONValue? = nil) {
         self.code = code
         self.message = message
         self.detail = detail
@@ -18,6 +18,48 @@ struct RemoteError: LocalizedError, CustomStringConvertible, CustomDebugStringCo
     // Keep the single-use confirmation detail out of diagnostic strings.
     var description: String { "\(code): \(message)" }
     var debugDescription: String { description }
+}
+
+/// Mirrors bridge/file-preview-error.mjs. A general size error (for example an
+/// oversized upload) does not automatically grant a downloadable file target.
+struct FilePreviewTooLargeInfo: Equatable, Sendable {
+    let downloadTarget, name, relPath, ext, kind, mime: String
+    let size: Int
+
+    init?(detail: JSONValue?) {
+        guard case .string(let target) = detail?["downloadTarget"], target.utf16.count <= 2048,
+              let file = detail?["file"], file["id"] == nil || file["id"] == .string(target),
+              case .string(let name) = file["name"], case .string(let relPath) = file["relPath"],
+              case .string(let ext) = file["ext"], case .string(let kind) = file["kind"],
+              case .string(let mime) = file["mime"], case .number(let bytes) = file["size"],
+              let size = Int(exactly: bytes), size > 8 * 1024 * 1024, size <= 9_007_199_254_740_991,
+              target.range(of: #"^(?:session-files/[A-Za-z0-9_-]{1,80}|project-exports/prj_[A-Za-z0-9_-]+|home-exports|workspace)/"#, options: .regularExpression) != nil,
+              target.range(of: #"[\\:\p{Cc}\p{Cf}]"#, options: .regularExpression) == nil,
+              ext.range(of: #"^(?:\.[A-Za-z0-9_-]{1,24})?\z"#, options: .regularExpression) != nil,
+              kind.range(of: #"^[A-Za-z0-9_-]{1,32}\z"#, options: .regularExpression) != nil,
+              mime.range(of: #"^[A-Za-z0-9_.+-]{1,40}/[A-Za-z0-9_.+-]{1,100}\z"#, options: .regularExpression) != nil else { return nil }
+        let parts = target.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.last == Substring(name), parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }),
+              relPath == (target.hasPrefix("session-files/") ? parts.dropFirst(2).joined(separator: "/") : target) else { return nil }
+        self.downloadTarget = target
+        self.name = name
+        self.relPath = relPath
+        self.ext = ext
+        self.kind = kind
+        self.mime = mime
+        self.size = size
+    }
+
+    var safeDetail: JSONValue {
+        ["downloadTarget": .string(downloadTarget), "file": ["id": .string(downloadTarget), "name": .string(name),
+            "relPath": .string(relPath), "ext": .string(ext), "kind": .string(kind), "mime": .string(mime), "size": .from(size)]]
+    }
+}
+
+extension RemoteError {
+    var tooLargeInfo: FilePreviewTooLargeInfo? {
+        code == "too_large" ? FilePreviewTooLargeInfo(detail: detail) : nil
+    }
 }
 
 /// 一轮中继连接尝试队列（自建优先，同类按延迟排序）。

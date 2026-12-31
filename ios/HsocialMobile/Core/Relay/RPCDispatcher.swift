@@ -89,12 +89,18 @@ enum IncomingMessage: Decodable, Sendable {
                 if type == "error" {
                     let error = try? c.decode(JSONValue.self, forKey: .error)
                     let code = error?["code"]?.string ?? "error"
-                    let detail = error?["detail"]?.object?.filter { key, value in
-                        guard code == "CONFIRM_REQUIRED", confirmationFields.contains(key), case .string = value else { return false }
-                        return true
+                    let message = error?["message"]?.string ?? "请求失败"
+                    var detail = error?["detail"]
+                    if code == "too_large" {
+                        detail = FilePreviewTooLargeInfo(detail: detail)?.safeDetail
+                    } else if code == "CONFIRM_REQUIRED" {
+                        let fields = detail?.object?.filter { key, value in
+                            guard confirmationFields.contains(key), case .string = value else { return false }
+                            return true
+                        }
+                        detail = fields.flatMap { $0.isEmpty ? nil : .object($0) }
                     }
-                    throw RemoteError(code: code, message: error?["message"]?.string ?? "请求失败",
-                                      detail: detail?.isEmpty == false ? detail : nil)
+                    throw RPCError(code: code, message: message, detail: detail == .null ? nil : detail)
                 }
                 switch projection {
                 case .session: return try c.decode(SessionResponse.self, forKey: .result)

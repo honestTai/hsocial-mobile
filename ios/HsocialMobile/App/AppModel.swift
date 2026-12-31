@@ -533,6 +533,12 @@ final class AppModel {
         return (targetHostId, botViaHostId)
     }
 
+    func createSession(hostId: String, viaHostId: String? = nil, params: [String: JSONValue] = [:],
+                       useWorktree: Bool? = nil, worktreeBranch: String? = nil) async throws -> SessionDetail {
+        let service = SessionService(rpc: TargetRPC(model: self, hostId: hostId, viaHostId: viaHostId))
+        return try await service.createSession(params: params, useWorktree: useWorktree, worktreeBranch: worktreeBranch)
+    }
+
     func callTarget<T: Decodable>(
         hostId: String,
         viaHostId: String?,
@@ -783,4 +789,36 @@ final class AppModel {
             allowedPlatforms: [], rateLimits: BotRateLimits(maxActionsPerHour: 20, maxActionsPerDay: 100, cooldownSec: 15), roleMarkdown: ""
         ),
     ]
+}
+
+/// A single destination for paired management RPCs. Omit absent parameters so the
+/// bridge can distinguish undefined from explicit null (notably expectedHead).
+@MainActor struct TargetRPC {
+    let hostId: String
+    let invoke: (String, [String: JSONValue], Double) async throws -> JSONValue
+
+    init(hostId: String, invoke: @escaping (String, [String: JSONValue], Double) async throws -> JSONValue) {
+        self.hostId = hostId
+        self.invoke = invoke
+    }
+
+    init(model: AppModel, hostId: String, viaHostId: String?) {
+        self.init(hostId: hostId) { method, params, timeout in
+            let via = viaHostId ?? model.targetInfo(hostId: hostId, viaHostId: nil)?.viaHostId
+            guard model.isTargetUsable(hostId: hostId, viaHostId: via) else {
+                throw RemoteError(code: "offline", message: "设备离线，请重连后重试")
+            }
+            return try await model.callTargetRaw(hostId: hostId, viaHostId: via, method: method, params: params, timeout: timeout)
+        }
+    }
+
+    func call<T: Decodable>(_ method: String, _ params: [String: JSONValue?] = [:], timeout: Double = 35) async throws -> T {
+        var args = params.compactMapValues { $0 }
+        args["expectedHostId"] = .string(hostId)
+        return try await invoke(method, args, timeout).decode(T.self)
+    }
+
+    static func requireConfirmation(_ confirmed: Bool) throws {
+        guard confirmed else { throw RemoteError(code: "CONFIRM_REQUIRED", message: "请先确认操作") }
+    }
 }

@@ -60,6 +60,10 @@ struct NewSessionView: View {
     @State private var sending = false
     @State private var showModelSheet = false
     @State private var showBranches = false
+    @State private var showWikiPicker = false
+    @State private var wikiInitialQuery = ""
+    @State private var useWorktree = false
+    @State private var worktreeBranch = ""
     @State private var workspace: ExecutionWorkspace?
     @State private var loadedKey: [String] = []
     @State private var loadError: String?
@@ -149,6 +153,18 @@ struct NewSessionView: View {
                 BranchPicker(target: target, projectId: projectId, projectName: folderName ?? "项目") { _ in }
             }
         }
+        .sheet(isPresented: $showWikiPicker) {
+            if let target {
+                WikiQuickPickerSheet(
+                    hostId: target.hostId,
+                    viaHostId: target.viaHostId,
+                    projectId: projectId,
+                    initialQuery: wikiInitialQuery
+                ) { refText, _ in
+                    insertWikiReference(refText)
+                }
+            }
+        }
         .task(id: key) { await loadWorkspace() }
         // 每次打开都核对一次，电脑上刚装好或卸载的智能体能立即反映。
         .task(id: "\(target?.id ?? "")-\(target?.usable == true)") {
@@ -204,6 +220,34 @@ struct NewSessionView: View {
                         .accessibilityLabel("分支，\(project.branch ?? "HEAD")")
                         .accessibilityIdentifier("task.branch")
                 }
+            }
+            if let project, project.isGit == true, target?.hasFullAccess == true {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(isOn: $useWorktree) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(useWorktree ? Theme.orange : Theme.ink3)
+                            Text("在独立 Git Worktree 分支中执行")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Theme.ink)
+                        }
+                    }
+                    .tint(Theme.orange)
+                    if useWorktree {
+                        TextField("分支名（可选，留空自动生成 hsocial/...）", text: $worktreeBranch)
+                            .font(.system(size: 13.5, design: .monospaced))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(useWorktree ? Theme.attentionRing : Theme.lineSubtle, lineWidth: 0.6))
             }
         }
         .padding(.horizontal, 4)
@@ -292,7 +336,7 @@ struct NewSessionView: View {
             .accessibilityIdentifier("task.issue")
         } else if let loading {
             HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
+                SquareSpinner(size: 13, tint: Theme.ink3)
                 Text(loading)
             }
             .font(.system(size: 13.5))
@@ -309,8 +353,22 @@ struct NewSessionView: View {
             effortLabel: effort ?? selectedModel?.defaultEffort, permissionMode: selectedPermission,
             hostName: target?.name ?? "未连接", hostPlatform: target?.platform ?? "darwin",
             isConnected: target?.usable == true, projectName: folderName, allowedPermissions: target?.allowedPermissions ?? [.readonly],
-            onChangePermission: { permission = $0 }, onTapModel: { showModelSheet = true }, onSend: start)
+            onChangePermission: { permission = $0 }, onTapModel: { showModelSheet = true }, onSend: start,
+            onOpenWikiPicker: { q in
+                wikiInitialQuery = q
+                showWikiPicker = true
+            })
             .disabled(sending)
+    }
+
+    private func insertWikiReference(_ refText: String) {
+        if let range = prompt.range(of: #"(?i)(?:^|\s)@wiki(?:\s[^\n]*)?\z"#, options: .regularExpression),
+           let at = prompt[range].firstIndex(of: "@") {
+            let prefix = String(prompt[..<at]).trimmingCharacters(in: .whitespacesAndNewlines)
+            prompt = prefix.isEmpty ? refText + "\n" : prefix + "\n\n" + refText + "\n"
+        } else {
+            prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? refText + "\n" : prompt + "\n\n" + refText + "\n"
+        }
     }
 
     private func selectAgent(_ a: AgentInfo) {
@@ -381,12 +439,32 @@ struct NewSessionView: View {
             "permissionMode": .string(mode), "projectId": projectId.json]
         if !files.files.isEmpty { payload["attachmentIds"] = files.ids }
         let request = attempt.prepare(payload)
+        let shouldCreateWorktree = useWorktree && project?.isGit == true && t.hasFullAccess
+        let cleanBranch = worktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
         sending = true
         sendError = nil
         Task {
             defer { sending = false }
             do {
-                let sid = try await model.sendPrompt(hostId: t.hostId, viaHostId: t.viaHostId, params: request)
+                var finalRequest = request
+                if shouldCreateWorktree {
+                    let created = try await model.createSession(
+                        hostId: t.hostId,
+                        viaHostId: t.viaHostId,
+                        params: [
+                            "projectId": projectId.json,
+                            "agentId": .string(agent.id),
+                            "modelId": .string(chosenModel),
+                            "effort": chosenEffort.json,
+                            "permissionMode": .string(mode),
+                            "title": .string(String(text.prefix(42))),
+                        ],
+                        useWorktree: true,
+                        worktreeBranch: cleanBranch.isEmpty ? nil : cleanBranch
+                    )
+                    finalRequest["sessionId"] = .string(created.id)
+                }
+                let sid = try await model.sendPrompt(hostId: t.hostId, viaHostId: t.viaHostId, params: finalRequest)
                 let key = "task.\(t.hostId)."
                 let defaults = UserDefaults.standard
                 defaults.set(agent.id, forKey: key + "agent")

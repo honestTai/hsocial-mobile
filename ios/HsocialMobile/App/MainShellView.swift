@@ -31,6 +31,9 @@ struct MainShellView: View {
                         BotDetailView(hostId: hostId, initialViaHostId: viaHostId, botId: botId, path: $path)
                     case .file(let hostId, let viaHostId, let target, let name):
                         FilePreviewView(hostId: hostId, viaHostId: viaHostId, target: target, displayName: name)
+                    case .scopedFile(let hostId, let viaHostId, let target, let name, let sessionId, let worktreePath, let projectId):
+                        FilePreviewView(hostId: hostId, viaHostId: viaHostId, target: target, displayName: name,
+                                        sessionId: sessionId, worktreePath: worktreePath, projectId: projectId)
                     case .inbox:
                         InboxView(path: $path)
                     case .newSession(let hostId, let projectId, let projectName, let prompt):

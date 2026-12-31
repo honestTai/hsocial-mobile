@@ -37,6 +37,7 @@ struct ManageView: View {
         case .providers: ProvidersPage(client: c)
         case .agents: AgentsPage(client: c)
         case .memory: MemoryPage(client: c)
+        case .wiki: WikiHubView(client: c)
         case .usage: UsagePage(client: c)
         case .tools: ToolsPage(client: c, path: $path)
         case .market: MarketPage(client: c, path: $path)
@@ -79,7 +80,7 @@ struct Loaded<Value, Content: View>: View {
                     ForEach([96, 210, 150], id: \.self) { h in
                         RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.card).frame(height: CGFloat(h))
                     }
-                    .overlay(ProgressView())
+                    .overlay(SquareSpinner(size: 18, tint: Theme.ink3))
                     .accessibilityLabel("正在读取")
                 }
             }
@@ -153,7 +154,7 @@ struct RemoteToggle: View {
     let change: (Bool) async -> Void
     var body: some View {
         ZStack {
-            if client.busy == key { ProgressView().controlSize(.small) } else {
+            if client.busy == key { SquareSpinner(size: 13, tint: Theme.ink3) } else {
                 Toggle(label, isOn: Binding(get: { isOn }, set: { v in Haptics.select(); Task { await change(v) } }))
                     .labelsHidden().tint(Theme.online).disabled(!client.canEdit || client.busy != nil)
             }
@@ -168,7 +169,7 @@ struct BusyButton: View {
     var solid = false
     let action: () async -> Void
     var body: some View {
-        if client.busy == key { ProgressView().controlSize(.small).frame(width: 58, height: 44) } else {
+        if client.busy == key { SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 58, height: 44) } else {
             Button(title) { Haptics.tap(); Task { await action() } }.buttonStyle(PillButtonStyle(solid: solid))
                 .disabled(!client.canEdit || client.busy != nil)
         }
@@ -188,7 +189,7 @@ struct ActionRow: View {
                 Image(systemName: icon).font(.system(size: 15, weight: .medium)).frame(width: 24)
                 Text(title).font(.system(size: 15, weight: .medium))
                 Spacer()
-                if busy { ProgressView().controlSize(.small) }
+                if busy { SquareSpinner(size: 13, tint: Theme.ink3) }
             }
             .foregroundStyle(danger ? Theme.danger : Theme.ink).padding(.horizontal, 14).frame(minHeight: 50).contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -325,7 +326,7 @@ private struct ToolsPage: View {
                         }
                     }
                 } label: {
-                    if client.busy == "mcp-refresh" { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+                    if client.busy == "mcp-refresh" { SquareSpinner(size: 15, tint: Theme.ink2) } else { Image(systemName: "arrow.clockwise") }
                 }
                 .disabled(client.busy != nil)
                 .accessibilityLabel("刷新 MCP")
@@ -1126,7 +1127,7 @@ private struct McpV2Sheet: View {
                             HStack(spacing: 8) {
                                 Button { Task { await check() } } label: {
                                     HStack(spacing: 8) {
-                                        if client.busy == "check" { ProgressView().controlSize(.small) }
+                                        if client.busy == "check" { SquareSpinner(size: 13, tint: Theme.ink3) }
                                         Text("手动检查连接与工具")
                                     }.frame(maxWidth: .infinity)
                                 }
@@ -1509,7 +1510,7 @@ private struct McpV2Sheet: View {
                                 Task { await startMcpOAuth(force: true) }
                             } label: {
                                 HStack(spacing: 5) {
-                                    if oauthBusy { ProgressView().controlSize(.mini) }
+                                    if oauthBusy { SquareSpinner(size: 11, tint: Theme.ink2) }
                                     Text("重新授权")
                                 }.frame(maxWidth: .infinity)
                             }
@@ -1548,7 +1549,7 @@ private struct McpV2Sheet: View {
                             Task { await startMcpOAuth(force: false) }
                         } label: {
                             HStack(spacing: 6) {
-                                if oauthBusy { ProgressView().controlSize(.mini).tint(Theme.onInkFill) }
+                                if oauthBusy { SquareSpinner(size: 11, tint: Theme.onInkFill) }
                                 else { Image(systemName: "arrow.up.right.square").font(.system(size: 12.5)) }
                                 Text("代办浏览器 OAuth 授权")
                             }.frame(maxWidth: .infinity)
@@ -1736,7 +1737,7 @@ private struct AddMcpV2Sheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if client.busy == "add" { ProgressView() } else {
+                    if client.busy == "add" { SquareSpinner(size: 15, tint: Theme.ink2) } else {
                         Button(preview?.matchKind == "exact" ? "仍建副本" : "确认接入") {
                             Task { await commitAdd(forceNew: preview?.matchKind != "none") }
                         }.disabled(config.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || client.busy != nil)
@@ -1779,7 +1780,7 @@ struct McpSheet: View {
             if let d = plugin.description, !d.isEmpty { Text(d).font(.system(size: 14)).foregroundStyle(Theme.ink2) }
             if let e = plugin.lastCheck?.error, plugin.lastCheck?.ok == false { Text(e).font(.system(size: 13)).foregroundStyle(Theme.attentionText) }
             Button { Task { await check() } } label: {
-                HStack(spacing: 8) { if client.busy == "check" { ProgressView().controlSize(.small) }; Text("检查连接") }.frame(maxWidth: .infinity)
+                HStack(spacing: 8) { if client.busy == "check" { SquareSpinner(size: 13, tint: Theme.ink2) }; Text("检查连接") }.frame(maxWidth: .infinity)
             }.buttonStyle(SecondaryRingButtonStyle()).disabled(client.busy != nil || client.target?.canConfirmWrites != true)
         }.frame(maxWidth: .infinity, alignment: .leading).surfaceCard(radius: 20, padding: 16)
     }
@@ -1901,7 +1902,7 @@ struct AddMcpSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if client.busy == "add" { ProgressView() } else {
+                    if client.busy == "add" { SquareSpinner(size: 15, tint: Theme.ink2) } else {
                         Button("添加") {
                             Task {
                                 if await client.run("add", done: "已添加", {
@@ -1927,7 +1928,7 @@ private struct SkillSheet: View {
         NavigationStack {
             ScrollView {
                 if let text { Text(text).font(.system(size: 13, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16) }
-                else { ProgressView().padding(40) }
+                else { SquareSpinner(size: 18, tint: Theme.ink3).padding(40) }
             }
             .navigationTitle(skill.name).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -1953,7 +1954,7 @@ private struct MarketPage: View {
     @ViewBuilder private func workspaceAppControl(_ p: ManagedMarket.Item, descriptor: WorkspaceAppDescriptor?) -> some View {
         let isEnabled = descriptor?.enabled ?? (p.enabled == true)
         let canOpen = (descriptor?.enabled == true && descriptor?.hasUI == true) || (p.installed == true && isEnabled && p.hasUI)
-        if client.busy == p.id { ProgressView().controlSize(.small).frame(width: 58) }
+        if client.busy == p.id { SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 58) }
         else if p.installed == true || descriptor != nil {
             HStack(spacing: 6) {
                 if canOpen {
@@ -1992,7 +1993,7 @@ private struct MarketPage: View {
 
     @ViewBuilder private func platformControl(_ p: ManagedMarket.Item) -> some View {
         if p.builtin == true { StatusChip(text: "内置") }
-        else if client.busy == p.id { ProgressView().controlSize(.small).frame(width: 58) }
+        else if client.busy == p.id { SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 58) }
         else if p.installed == true {
             HStack(spacing: 6) {
                 if p.updateAvailable == true {
@@ -2150,7 +2151,7 @@ private struct MarketPage: View {
         .toolbar {
             Button {
                 Task { await client.run("refresh") { data?.market = try await client.call("marketplace.refresh") } }
-            } label: { if client.busy == "refresh" { ProgressView() } else { Image(systemName: "arrow.clockwise") } }
+            } label: { if client.busy == "refresh" { SquareSpinner(size: 15, tint: Theme.ink2) } else { Image(systemName: "arrow.clockwise") } }
             .disabled(client.busy != nil || client.target?.canConfirmWrites != true).accessibilityLabel("刷新市场")
         }
         .confirmRemoval("卸载「\(removing?.name ?? "")」？", item: $removing, action: "卸载", message: "卸载后，电脑上的智能体不能再使用这个平台。") { p in
@@ -2227,7 +2228,7 @@ private struct AccountsPage: View {
 
     @ViewBuilder private func connectMenu(_ p: ManagedAccounts.Platform, title: String) -> some View {
         if !headless, p.supportsChromeCapture == true {
-            if client.busy == "capture-\(p.platformId)" || client.busy == "login-\(p.platformId)" { ProgressView().controlSize(.small).frame(width: 58, height: 44) } else {
+            if client.busy == "capture-\(p.platformId)" || client.busy == "login-\(p.platformId)" { SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 58, height: 44) } else {
                 Menu {
                     Button { Task { await capture(p.platformId, nil) } } label: { Label("从电脑的 Chrome 同步登录", systemImage: "arrow.triangle.2.circlepath") }
                     Button {
@@ -2258,7 +2259,7 @@ private struct AccountsPage: View {
                     .font(.system(size: 12.5)).foregroundStyle(a.status == "healthy" ? Theme.ink3 : Theme.attentionText).lineLimit(2)
             }
             Spacer(minLength: 4)
-            if client.busy == a.id { ProgressView() } else {
+            if client.busy == a.id { SquareSpinner(size: 14, tint: Theme.ink3) } else {
                 Menu {
                     Button {
                         path.append(.newSession(hostId: client.hostId, projectId: nil, projectName: nil, prompt: "使用我的 \(p.name) 账号「\(a.account)」："))
@@ -2295,7 +2296,7 @@ private struct AccountsPage: View {
                 }
             }
             Button { Task { await capture(w.platform, w) } } label: {
-                HStack { if client.busy == "capture-\(w.platform)" { ProgressView().tint(Theme.onInkFill) }; Text("我已登录，保存账号") }.frame(maxWidth: .infinity)
+                HStack { if client.busy == "capture-\(w.platform)" { SquareSpinner(size: 14, tint: Theme.onInkFill) }; Text("我已登录，保存账号") }.frame(maxWidth: .infinity)
             }.buttonStyle(InkButtonStyle())
             HStack(spacing: 10) {
                 Button { path.append(.remoteScreen(hostId: client.hostId)) } label: { Text("遥控登录窗口").frame(maxWidth: .infinity) }

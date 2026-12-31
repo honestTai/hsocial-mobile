@@ -17,6 +17,9 @@ struct SessionDetailView: View {
     @State private var showChanges = false
     private var projectId: String? { detail?.projectId ?? digest?.projectId }
     private var projectName: String? { detail?.projectName ?? digest?.projectName }
+    private var worktreePath: String? { detail?.worktreePath ?? digest?.worktreePath }
+    private var worktreeBranch: String? { detail?.worktreeBranch ?? digest?.worktreeBranch }
+    private var isWorktreeRemoved: Bool { localWorktreeRemoved || detail?.worktreeRemoved == true || digest?.worktreeRemoved == true }
     @State private var draft = ""
     @State private var files = FileDraft()
     @State private var sending = false
@@ -30,6 +33,12 @@ struct SessionDetailView: View {
     @State private var showFilesSheet = false
     @State private var showWorkflowSheet = false
     @State private var showDelegateSheet = false
+    @State private var showWikiPicker = false
+    @State private var wikiInitialQuery = ""
+    @State private var removingWorktree = false
+    @State private var showRemoveWorktreeAlert = false
+    @State private var removeWorktreeWarning: String? = nil
+    @State private var localWorktreeRemoved = false
     @State private var showPlanSteps = false
     @State private var busyReceiptToggle = false
     @State private var attempt = PromptAttempt()
@@ -175,6 +184,18 @@ struct SessionDetailView: View {
                 VStack(spacing: 0) {
                     topBar
 
+                    if worktreePath != nil {
+                        WorktreeBanner(
+                            branch: worktreeBranch ?? branch?.branch,
+                            removed: isWorktreeRemoved,
+                            canRemove: target?.hasFullAccess == true && projectId != nil && !running,
+                            busy: removingWorktree
+                        ) {
+                            removeWorktreeWarning = nil
+                            showRemoveWorktreeAlert = true
+                        }
+                    }
+
                     if showSearchBar {
                         sessionSearchBar
                             .transition(.move(edge: .top).combined(with: .opacity))
@@ -235,7 +256,8 @@ struct SessionDetailView: View {
                         onReview: { showChanges = true },
                         onOpenFile: { file, name in
                             KeyboardHelper.dismiss()
-                            path.append(.file(hostId: hostId, viaHostId: viaHostId, target: file, name: name))
+                            path.append(.scopedFile(hostId: hostId, viaHostId: viaHostId, target: file, name: name,
+                                                    sessionId: sessionId, worktreePath: worktreePath, projectId: projectId))
                         },
                         onSelectText: { text in
                             freeSelectText = text
@@ -256,14 +278,13 @@ struct SessionDetailView: View {
                 }
                 .background(Theme.canvas.ignoresSafeArea())
 
-                // 浮动菜单与模型选择卡的透明点外关闭遮罩
-                if showMoreMenu || showModelPopover {
-                    Color.black.opacity(showModelPopover ? 0.14 : 0.04)
+                // 浮动更多菜单的透明点外关闭遮罩
+                if showMoreMenu {
+                    Color.black.opacity(0.04)
                         .ignoresSafeArea()
                         .onTapGesture {
                             withAnimation(.snappy(duration: 0.18)) {
                                 showMoreMenu = false
-                                showModelPopover = false
                             }
                         }
                         .zIndex(20)
@@ -281,36 +302,6 @@ struct SessionDetailView: View {
                         Spacer()
                     }
                     .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
-                    .zIndex(30)
-                }
-
-                // 浮动模型 & Thinking Level 选择卡（锚定于输入栏上方）
-                if showModelPopover {
-                    VStack {
-                        Spacer()
-                        ModelPickerPopover(
-                            agents: model.agentsResponse(hostId: hostId, viaHostId: viaHostId)?.agents ?? [],
-                            selectedAgentId: $pickerAgentId,
-                            selectedModelId: $pickerModelId,
-                            selectedEffort: $pickerEffort,
-                            allowAgentSwitch: !running && target?.canConfirmWrites == true,
-                            switchNote: running ? "任务结束后可以切换智能体" : nil,
-                            scrolls: true,
-                            onApply: {
-                                let changed = pickerAgentId != (detail?.agentId ?? digest?.agentId)
-                                Task {
-                                    await model.updateSession(hostId: hostId, viaHostId: viaHostId, sessionId: sessionId,
-                                                              agentId: changed ? pickerAgentId : nil, modelId: pickerModelId, effort: pickerEffort)
-                                }
-                            },
-                            onDismiss: {
-                                withAnimation(.snappy(duration: 0.18)) { showModelPopover = false }
-                            }
-                        )
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 124)
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(30)
                 }
             }
@@ -353,24 +344,77 @@ struct SessionDetailView: View {
                 replyInstead = false
                 if !ids.isEmpty { KeyboardHelper.dismiss() }
             }
-            .task(id: [target?.id, projectId, String(isUsable), String(running), String(model.projectRevision(for: target))]) {
+            .task(id: [target?.id, projectId, worktreePath, String(isUsable), String(running), String(model.projectRevision(for: target))]) {
                 guard isUsable, let target, let projectId else { branch = nil; changes = nil; return }
-                let data = try? await model.gitBranches(target: target, projectId: projectId, summaryOnly: true)
+                let wt = (worktreePath != nil && !isWorktreeRemoved && target.hasFullAccess) ? worktreePath : nil
+                let data = try? await model.gitBranches(target: target, projectId: projectId, summaryOnly: true, worktreePath: wt)
                 guard !Task.isCancelled else { return }
                 branch = data?.isGit == true ? data : nil
-                guard !running, branch?.shareGit == true, target.canConfirmWrites else { return changes = nil }
-                let review = try? await model.reviewChanges(target: target, projectId: projectId, as: GitReview.self)
+                guard !running, (branch?.shareGit == true && target.canConfirmWrites) || (wt != nil && target.hasFullAccess) else { return changes = nil }
+                let review = try? await model.reviewChanges(target: target, projectId: projectId, worktreePath: wt, as: GitReview.self)
                 if !Task.isCancelled { changes = review }
+            }
+            .sheet(isPresented: $showModelPopover) {
+                ModelPickerSheet(
+                    agents: model.agentsResponse(hostId: hostId, viaHostId: viaHostId)?.agents ?? [],
+                    selectedAgentId: $pickerAgentId,
+                    selectedModelId: $pickerModelId,
+                    selectedEffort: $pickerEffort,
+                    allowAgentSwitch: !running && target?.canConfirmWrites == true,
+                    switchNote: running ? "任务结束后可以切换智能体" : nil,
+                    onApply: {
+                        let changed = pickerAgentId != (detail?.agentId ?? digest?.agentId)
+                        Task {
+                            await model.updateSession(
+                                hostId: hostId,
+                                viaHostId: viaHostId,
+                                sessionId: sessionId,
+                                agentId: changed ? pickerAgentId : nil,
+                                modelId: pickerModelId,
+                                effort: pickerEffort
+                            )
+                        }
+                    }
+                )
             }
             .sheet(isPresented: $showChanges) {
                 if let target, let projectId {
-                    GitReviewView(target: target, projectId: projectId, shared: branch?.shareGit == true)
+                    let wt = (worktreePath != nil && !isWorktreeRemoved && target.hasFullAccess) ? worktreePath : nil
+                    GitReviewView(target: target, projectId: projectId, shared: branch?.shareGit == true, worktreePath: wt)
                 }
             }
             .sheet(isPresented: $showBranches) {
                 if let target, let projectId {
-                    BranchPicker(target: target, projectId: projectId, projectName: projectName ?? "项目") { branch = $0 }
+                    let wt = (worktreePath != nil && !isWorktreeRemoved && target.hasFullAccess) ? worktreePath : nil
+                    BranchPicker(target: target, projectId: projectId, projectName: projectName ?? "项目", worktreePath: wt) { branch = $0 }
                 }
+            }
+            .sheet(isPresented: $showWikiPicker) {
+                WikiQuickPickerSheet(
+                    hostId: hostId,
+                    viaHostId: viaHostId,
+                    projectId: projectId,
+                    initialQuery: wikiInitialQuery
+                ) { refText, _ in
+                    insertWikiReference(refText)
+                }
+            }
+            .alert(
+                removeWorktreeWarning != nil ? "确认丢弃未跟踪交付物？" : "移除当前会话的 Worktree？",
+                isPresented: $showRemoveWorktreeAlert
+            ) {
+                Button("取消", role: .cancel) { removeWorktreeWarning = nil }
+                if removeWorktreeWarning != nil {
+                    Button("强制移除并丢弃", role: .destructive) {
+                        Task { await performRemoveSessionWorktree(force: true, confirmDeliverablesLoss: true) }
+                    }
+                } else {
+                    Button("确认移除", role: .destructive) {
+                        Task { await performRemoveSessionWorktree(force: false, confirmDeliverablesLoss: false) }
+                    }
+                }
+            } message: {
+                Text(removeWorktreeWarning ?? "将从执行设备移除该独立 Worktree 目录（主仓库不受影响）。")
             }
             .sheet(isPresented: $showSessionInfo) {
                 sessionInfoSheet
@@ -763,7 +807,7 @@ struct SessionDetailView: View {
                 StatusChip(text: "AI 已创建", tone: .attention)
                 Spacer(minLength: 4)
                 if busyReceiptToggle {
-                    ProgressView().controlSize(.mini).frame(width: 44)
+                    SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 44)
                 } else {
                     Toggle(receipt.name, isOn: Binding(
                         get: { receipt.enabled },
@@ -1319,6 +1363,10 @@ struct SessionDetailView: View {
                         onDelegateSubAgent: canDelegateSubAgents ? {
                             KeyboardHelper.dismiss()
                             showDelegateSheet = true
+                        } : nil,
+                        onOpenWikiPicker: isUsable ? { q in
+                            wikiInitialQuery = q
+                            showWikiPicker = true
                         } : nil
                     )
                 }
@@ -1330,15 +1378,53 @@ struct SessionDetailView: View {
         }
     }
 
+    private func insertWikiReference(_ refText: String) {
+        if let range = draft.range(of: #"(?i)(?:^|\s)@wiki(?:\s[^\n]*)?\z"#, options: .regularExpression),
+           let at = draft[range].firstIndex(of: "@") {
+            let prefix = String(draft[..<at]).trimmingCharacters(in: .whitespacesAndNewlines)
+            draft = prefix.isEmpty ? refText + "\n" : prefix + "\n\n" + refText + "\n"
+        } else {
+            draft = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? refText + "\n" : draft + "\n\n" + refText + "\n"
+        }
+    }
+
+    private func performRemoveSessionWorktree(force: Bool, confirmDeliverablesLoss: Bool) async {
+        guard let target, let projectId, let wtPath = worktreePath, !removingWorktree else { return }
+        removingWorktree = true
+        defer { removingWorktree = false }
+        let git = GitWorktreeClient(model: model, hostId: target.hostId, viaHostId: target.viaHostId)
+        do {
+            _ = try await git.removeWorktree(
+                projectId: projectId,
+                worktreePath: wtPath,
+                deleteBranch: false,
+                force: force,
+                confirmDeliverablesLoss: confirmDeliverablesLoss,
+                confirmed: true
+            )
+            localWorktreeRemoved = true
+            removeWorktreeWarning = nil
+            model.showToast(icon: "checkmark.circle.fill", text: "已移除 Worktree")
+            await model.loadSession(hostId: hostId, viaHostId: viaHostId, sessionId: sessionId)
+        } catch {
+            let msg = ManageClient.explain(error)
+            if !confirmDeliverablesLoss && (msg.contains("confirmDeliverablesLoss") || msg.contains("未提交的改动")) {
+                removeWorktreeWarning = msg
+                showRemoveWorktreeAlert = true
+            } else {
+                removeWorktreeWarning = nil
+                model.showToast(icon: "exclamationmark.triangle.fill", text: msg, isError: true)
+            }
+        }
+    }
+
     private func openModelSheet() {
         KeyboardHelper.dismiss()
         pickerAgentId = detail?.agentId ?? digest?.agentId ?? ""
         pickerModelId = detail?.modelId ?? digest?.modelId ?? ""
         pickerEffort = detail?.effort ?? digest?.effort
-        withAnimation(.snappy(duration: 0.2)) {
-            showMoreMenu = false
-            showModelPopover.toggle()
-        }
+        showMoreMenu = false
+        showModelPopover = true
     }
 
     private func send() {
@@ -1400,6 +1486,7 @@ private struct SessionComposerSlot: View {
     let onSend: () -> Void
     let onStop: () -> Void
     var onDelegateSubAgent: (() -> Void)? = nil
+    var onOpenWikiPicker: ((_ initialQuery: String) -> Void)? = nil
 
     var body: some View {
         ComposerView(
@@ -1424,7 +1511,8 @@ private struct SessionComposerSlot: View {
             onTapModel: onTapModel,
             onSend: onSend,
             onStop: onStop,
-            onDelegateSubAgent: onDelegateSubAgent
+            onDelegateSubAgent: onDelegateSubAgent,
+            onOpenWikiPicker: onOpenWikiPicker
         )
     }
 }
@@ -1564,7 +1652,7 @@ private struct SessionThreadView: View, Equatable {
                 if let changes, !changes.changedFiles.isEmpty { ChangesCard(changes: changes, onReview: onReview) }
                 if running && !hasPending && (retry != nil || lastBlock?.showsActivity != true) && search.isEmpty {
                     HStack(spacing: 8) {
-                        TypingDots(dotSize: 3.8)
+                        SquareSpinner(size: 13, tint: retry == nil ? Theme.orange : Theme.warning)
                         Text(retry?.label ?? "思考中…")
                             .font(.system(size: 14))
                             .foregroundStyle(retry == nil ? Theme.workText : Theme.warning)
@@ -1572,7 +1660,7 @@ private struct SessionThreadView: View, Equatable {
                     .padding(.vertical, 4)
                 }
             } else if loading {
-                ProgressView()
+                SquareSpinner(size: 20, tint: Theme.ink3)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 84)
             } else {
@@ -2024,7 +2112,7 @@ private struct WorkGroupView: View, Equatable {
 
                     if isRunning {
                         HStack(spacing: 4) {
-                            TypingDots(dotSize: 2.5)
+                            SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
                             Text("\(runningTools.count) 项执行中")
                                 .font(.system(size: 11))
                                 .foregroundStyle(Theme.ink3)
@@ -2102,7 +2190,7 @@ private struct WorkGroupView: View, Equatable {
                 Spacer(minLength: 4)
 
                 if running {
-                    TypingDots(dotSize: 2.3)
+                    SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
                 } else if failed {
                     Text("失败")
                         .font(.system(size: 11, weight: .medium))
@@ -2241,7 +2329,7 @@ private struct ApprovalDockView: View {
                     .buttonStyle(SecondaryRingButtonStyle(height: 48, radius: 15))
                     .accessibilityIdentifier("permission.reject")
                 Button { submit("allow_once") } label: {
-                    Group { if busy { ProgressView().tint(Theme.onInkFill) } else { Text("允许本次") } }.frame(maxWidth: .infinity)
+                    Group { if busy { SquareSpinner(size: 14, tint: Theme.onInkFill) } else { Text("允许本次") } }.frame(maxWidth: .infinity)
                 }
                 .buttonStyle(InkButtonStyle(height: 48, radius: 15))
                 .disabled(!canConfirm)

@@ -5,16 +5,17 @@ import SwiftUI
 // 读取按电脑授予的权限开放，修改都需要「完全访问」。
 
 enum ManagePage: Hashable {
-    case providers, agents, memory, usage, tools, market, accounts, google, projects, settings
+    case providers, agents, memory, wiki, usage, tools, market, accounts, google, projects, settings
     case folder(projectId: String, name: String, dir: String)
 
-    static let hub: [ManagePage] = [.providers, .agents, .memory, .usage, .tools, .market, .accounts, .google, .projects, .settings]
+    static let hub: [ManagePage] = [.providers, .agents, .memory, .wiki, .usage, .tools, .market, .accounts, .google, .projects, .settings]
 
     var title: String {
         switch self {
         case .providers: return "模型与供应商"
         case .agents: return "智能体"
         case .memory: return "共享记忆"
+        case .wiki: return "知识库 Wiki"
         case .usage: return "额度与用量"
         case .tools: return "MCP 与技能"
         case .market: return "市场"
@@ -30,6 +31,7 @@ enum ManagePage: Hashable {
         case .providers: return "slider.horizontal.below.square.and.square.filled"
         case .agents: return "cpu"
         case .memory: return "brain.head.profile"
+        case .wiki: return "books.vertical"
         case .usage: return "chart.bar"
         case .tools: return "wrench.and.screwdriver"
         case .market: return "square.grid.2x2"
@@ -44,6 +46,7 @@ enum ManagePage: Hashable {
         case .providers: return Color(light: 0x0060E2, dark: 0x5B9AFF)
         case .agents: return Color(light: 0x0F8F78, dark: 0x35BDA3)
         case .memory: return Theme.violet
+        case .wiki: return Theme.orange
         case .usage: return Color(light: 0xC27A00, dark: 0xE0A63A)
         case .tools: return Theme.violet
         case .market: return Theme.attentionDot
@@ -58,6 +61,7 @@ enum ManagePage: Hashable {
         case .providers: return "官方登录与中转"
         case .agents: return "安装与更新"
         case .memory: return "跨智能体约定"
+        case .wiki: return "词条、原稿与图谱"
         case .usage: return "额度、趋势与账单"
         case .tools: return "发现、共享与工具权限"
         case .market: return "自营应用与平台插件"

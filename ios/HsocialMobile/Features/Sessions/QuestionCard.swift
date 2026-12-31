@@ -41,7 +41,7 @@ struct QuestionCard: View {
                     var out: [String: JSONValue] = [:]
                     for q in questions { if let a = draft(q).answer(q) { out[q.id] = a } }
                     submit(out)
-                } label: { Group { if busy { ProgressView().tint(Theme.onInkFill) } else { Text("提交回答") } }.frame(maxWidth: .infinity) }
+                } label: { Group { if busy { SquareSpinner(size: 14, tint: Theme.onInkFill) } else { Text("提交回答") } }.frame(maxWidth: .infinity) }
                     .buttonStyle(InkButtonStyle())
                     .disabled(!ready)
                     .accessibilityIdentifier("question.submit")

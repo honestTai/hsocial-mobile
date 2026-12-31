@@ -414,12 +414,11 @@ struct AgentDisc: View, Equatable {
         }
         .overlay(alignment: .bottomTrailing) {
             if running && !waiting {
-                TypingDots(dotSize: 3)
-                    .padding(.horizontal, 4)
-                    .frame(height: 13)
-                    .background(Theme.card, in: Capsule())
-                    .overlay(Capsule().stroke(Theme.line, lineWidth: 0.5))
-                    .offset(x: 5, y: 3)
+                SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
+                    .padding(2.5)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Theme.line, lineWidth: 0.5))
+                    .offset(x: 4, y: 3)
             }
         }
     }

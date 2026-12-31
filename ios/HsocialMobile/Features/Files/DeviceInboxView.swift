@@ -172,7 +172,7 @@ struct DeviceInboxView: View {
                             .disabled(draft.progress != nil)
                     }
                     FileDraftStatus(draft: draft, target: target)
-                    if loading { ProgressView() }
+                    if loading { SquareSpinner(size: 18, tint: Theme.ink3) }
                 } header: { Text(target.name) } footer: { Text("\(target.routeCaption) · 单文件上限 64 MiB · \(spoolUsageText)") }
                 Section {
                     if transferFiles.isEmpty && !loading { Text("暂无互传文件").foregroundStyle(.secondary) }
@@ -270,7 +270,7 @@ struct DeviceInboxView: View {
                         Image(systemName: "plus")
                             .foregroundStyle(Theme.link)
                     } else if isDownloading {
-                        ProgressView().controlSize(.small)
+                        SquareSpinner(size: 13, tint: Theme.ink3)
                     } else if case .paused = delivery {
                         Image(systemName: "play.circle.fill")
                             .foregroundStyle(Theme.orange)

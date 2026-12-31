@@ -765,7 +765,8 @@ final class HostRuntime: Identifiable {
             plan: running ? detail.plan : nil,
             parentSessionId: detail.parentSessionId, delegateRole: detail.delegateRole,
             remoteOrigin: detail.remoteOrigin, activeCollab: activeCollab,
-            archived: detail.archived, failed: detail.entries.last?.kind == .error
+            archived: detail.archived, failed: detail.entries.last?.kind == .error,
+            worktreePath: detail.worktreePath, worktreeBranch: detail.worktreeBranch, worktreeRemoved: detail.worktreeRemoved
         )
     }
 

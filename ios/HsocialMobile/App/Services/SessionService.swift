@@ -1,5 +1,21 @@
 import Foundation
 
+@MainActor struct SessionService {
+    let rpc: TargetRPC
+
+    func createSession(params: [String: JSONValue] = [:], useWorktree: Bool? = nil,
+                       worktreeBranch: String? = nil) async throws -> SessionDetail {
+        var args = params
+        if let useWorktree { args["useWorktree"] = .bool(useWorktree) }
+        if let worktreeBranch { args["worktreeBranch"] = .string(worktreeBranch) }
+        let response: SessionResponse = try await rpc.call("acp.createSession", args)
+        guard let session = response.session, !session.id.isEmpty else {
+            throw RemoteError(code: "invalid_session", message: "设备未返回新会话")
+        }
+        return session
+    }
+}
+
 extension AppModel {
     // MARK: - Sessions (Direct & 1-Hop Mesh Proxied)
 
@@ -201,27 +217,53 @@ extension AppModel {
         }
     }
 
-    func gitBranches(target: ControlTarget, projectId: String, summaryOnly: Bool = false) async throws -> Branches {
-        try await callTarget(hostId: target.hostId, viaHostId: target.viaHostId, method: "projects.gitBranches",
-            params: ["expectedHostId": .string(target.hostId), "projectId": .string(projectId), "summaryOnly": .bool(summaryOnly)],
-            as: Branches.self, timeout: 15)
+    func gitBranches(target: ControlTarget, projectId: String, summaryOnly: Bool = false,
+                     worktreePath: String? = nil) async throws -> Branches {
+        var args: [String: JSONValue] = ["expectedHostId": .string(target.hostId), "projectId": .string(projectId),
+                                        "summaryOnly": .bool(summaryOnly)]
+        args["worktreePath"] = worktreePath.map(JSONValue.string)
+        return try await callTarget(hostId: target.hostId, viaHostId: target.viaHostId, method: "projects.gitBranches",
+                                    params: args, as: Branches.self, timeout: 15)
     }
 
     func reviewChanges<T: Decodable>(target: ControlTarget, projectId: String, path: String? = nil,
-                                      staged: Bool = false, as: T.Type) async throws -> T {
+                                      staged: Bool = false, worktreePath: String? = nil, as: T.Type) async throws -> T {
+        try await gitReview(target: target, projectId: projectId, path: path, staged: staged, worktreePath: worktreePath, as: T.self)
+    }
+
+    func gitReview<T: Decodable>(target: ControlTarget, projectId: String, path: String? = nil,
+                                  staged: Bool = false, worktreePath: String? = nil, as: T.Type) async throws -> T {
         guard target.usable, target.canConfirmWrites else { throw RemoteError(code: "restricted", message: "设备离线或缺少权限") }
         var args: [String: JSONValue] = ["expectedHostId": .string(target.hostId), "projectId": .string(projectId)]
         if let path { args["relPath"] = .string(path); args["staged"] = .bool(staged) }
+        // mobile-link strips worktreePath from gitReview. Never show the main checkout for a scoped review.
+        if let worktreePath {
+            guard target.hasFullAccess, !worktreePath.isEmpty else {
+                throw RemoteError(code: "restricted", message: "请确认工作树路径和完全访问权限")
+            }
+            args["worktreePath"] = .string(worktreePath)
+            let method = path == nil ? "projects.gitStatus" : "projects.gitDiff"
+            let result = try await callTargetRaw(hostId: target.hostId, viaHostId: target.viaHostId, method: method,
+                                                 params: args, timeout: 15)
+            if path == nil, var status = result.object {
+                status["limited"] = status["truncated"] ?? false
+                return try JSONValue.object(status).decode(T.self)
+            }
+            return try result.decode(T.self)
+        }
         return try await callTarget(hostId: target.hostId, viaHostId: target.viaHostId, method: "projects.gitReview",
                                     params: args, as: T.self, timeout: 15)
     }
 
-    func gitSwitch(target: ControlTarget, state: Branches, kind: String, name: String) async throws -> Branches {
+    func gitSwitch(target: ControlTarget, state: Branches, kind: String, name: String,
+                   worktreePath: String? = nil) async throws -> Branches {
         guard target.canConfirmWrites, target.usable else { throw RemoteError(code: "restricted", message: "设备离线或缺少写入权限") }
+        var args: [String: JSONValue] = ["expectedHostId": .string(target.hostId), "projectId": .string(state.projectId),
+            "kind": .string(kind), "name": .string(name), "expectedBranch": state.branch.json,
+            "expectedHead": state.head.json, "confirmed": true]
+        args["worktreePath"] = worktreePath.map(JSONValue.string)
         return try await callTarget(hostId: target.hostId, viaHostId: target.viaHostId, method: "projects.gitSwitch",
-            params: ["expectedHostId": .string(target.hostId), "projectId": .string(state.projectId), "kind": .string(kind),
-                     "name": .string(name), "expectedBranch": state.branch.json, "expectedHead": state.head.json, "confirmed": .bool(true)],
-            as: Branches.self, timeout: 30)
+                                    params: args, as: Branches.self, timeout: 30)
     }
 
     /// Starting and continuing use one acknowledged request on the same destination.
@@ -303,6 +345,11 @@ struct DelegateSubAgentsResult {
 }
 
 extension AppModel {
+    func collaborationDeviceId(for target: ControlTarget) -> String? {
+        runtime(target.hostId).map { NoiseHandshake.deviceId(for: $0.host.hostStatic) }
+            ?? target.viaHostId.flatMap { runtime($0)?.meshPeers.first { $0.hostId == target.hostId }?.deviceId }
+    }
+
     func workflowGraph(hostId: String, viaHostId: String? = nil, session: SessionDetail,
                        parentRunning: Bool? = nil) -> WorkflowGraphSnapshot {
         // A literal desktop-only “local” placeholder cannot grant control of a host on iOS.
@@ -310,8 +357,7 @@ extension AppModel {
         for target in controlTargets {
             var transport = target.transportLabel
             if let ms = target.latencyMs, ms > 0 { transport += " \(ms)ms" }
-            let deviceId = runtime(target.hostId).map { NoiseHandshake.deviceId(for: $0.host.hostStatic) }
-                ?? target.viaHostId.flatMap { runtime($0)?.meshPeers.first { $0.hostId == target.hostId }?.deviceId }
+            let deviceId = collaborationDeviceId(for: target)
             ctx.remotePeers.append(WorkflowHost(hostId: target.hostId, deviceId: deviceId, name: target.name, platform: target.platform,
                 headless: target.headless, transportLabel: transport, online: target.usable, grant: target.ceiling))
             ctx.peerSessionsByHost[target.hostId] = sessions(hostId: target.hostId, viaHostId: target.viaHostId)

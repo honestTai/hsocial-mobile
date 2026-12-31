@@ -1,6 +1,68 @@
 import SwiftUI
 
-// 管理、遥控和个人页共用的组件：图标块、状态标签、分组卡片、开关行。
+// 管理、遥控和个人页共用的组件：图标块、状态标签、分组卡片、开关行、统一圆角方形 Loading。
+
+/// 统一圆角方形流光加载指示器（对齐桌面端 `.ks-wf-sq-spinner` / `.ks-orbit-frame`）。
+/// 采用透明镂空蒙版，适配纯白卡片、暗色表面、实心按钮与毛玻璃等任意背景，并遵循减弱动态效果设置。
+struct SquareSpinner: View, Equatable {
+    var size: CGFloat = 14
+    var tint: Color = Theme.ink2
+    var secondaryTint: Color? = nil
+    var cornerRadius: CGFloat? = nil
+    var lineWidth: CGFloat? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
+
+    static func == (lhs: SquareSpinner, rhs: SquareSpinner) -> Bool {
+        lhs.size == rhs.size && lhs.cornerRadius == rhs.cornerRadius && lhs.lineWidth == rhs.lineWidth
+    }
+
+    var body: some View {
+        let radius = cornerRadius ?? max(2.8, size * 0.28)
+        let stroke = lineWidth ?? max(1.5, min(2.6, size * 0.145))
+        let tip = secondaryTint ?? tint
+
+        ZStack {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(tint.opacity(reduceMotion ? 0.45 : 0.18), lineWidth: stroke)
+
+            if reduceMotion {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .trim(from: 0.0, to: 0.28)
+                    .stroke(tint, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                    .padding(stroke * 0.5)
+            } else {
+                AngularGradient(
+                    gradient: Gradient(stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .clear, location: 0.54),
+                        .init(color: tint.opacity(0.42), location: 0.72),
+                        .init(color: tint, location: 0.88),
+                        .init(color: tip, location: 0.96),
+                        .init(color: .clear, location: 1.0),
+                    ]),
+                    center: .center
+                )
+                .frame(width: size * 2.3, height: size * 2.3)
+                .rotationEffect(.degrees(spinning ? 360 : 0))
+                .frame(width: size, height: size)
+                .mask(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(lineWidth: stroke)
+                )
+                .onAppear {
+                    spinning = false
+                    withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
+                        spinning = true
+                    }
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
 
 /// 圆角图标块。
 struct IconTile: View {

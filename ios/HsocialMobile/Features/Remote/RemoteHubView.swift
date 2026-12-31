@@ -471,7 +471,7 @@ struct RemoteHubView: View {
                         .buttonStyle(.plain)
 
                         if busyScheduleId == job.id {
-                            ProgressView().controlSize(.small).frame(width: 50)
+                            SquareSpinner(size: 13, tint: Theme.ink3).frame(width: 50)
                         } else {
                             Toggle(job.name, isOn: Binding(
                                 get: { job.enabled },
@@ -942,7 +942,7 @@ private struct GitProjectsView: View {
                         if let s = states[p.id] {
                             if s.shareGit != true { Text("未共享差异").font(.caption).foregroundStyle(Theme.ink3) }
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.faint)
-                        } else { ProgressView().controlSize(.small) }
+                        } else { SquareSpinner(size: 13, tint: Theme.ink3) }
                     }.contentShape(Rectangle())
                 }
                 .disabled(states[p.id] == nil)

@@ -228,8 +228,11 @@ private let retryableTransfers = ["offline", "timeout", "disconnected", "network
     func remove(_ file: InboxFile) async throws {
         _ = try await call("remove", ["id": .string(file.id), "confirmed": .bool(true)])
     }
-    func original(_ target: String) async throws -> InboxFile {
-        try await call("openExport", ["target": .string(target)]).decode(InboxFile.self)
+    func original(_ target: String, sessionId: String? = nil, worktreePath: String? = nil,
+                  projectId: String? = nil) async throws -> InboxFile {
+        var args: [String: JSONValue] = ["target": .string(target)]
+        args.setFileScope(sessionId: sessionId, worktreePath: worktreePath, projectId: projectId)
+        return try await call("openExport", args).decode(InboxFile.self)
     }
     func upload(_ url: URL, requestId: String, purpose: TransferPurpose = .inbox, progress: (Double) -> Void) async throws -> InboxFile {
         try await TransferWorker(client: self).upload(url, requestId: requestId, purpose: purpose, progress: progress)

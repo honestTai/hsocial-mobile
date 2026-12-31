@@ -607,7 +607,7 @@ struct YouView: View {
                             .foregroundStyle(Theme.ink)
                         Spacer()
                         if updater.isChecking {
-                            ProgressView().controlSize(.small)
+                            SquareSpinner(size: 13, tint: Theme.ink3)
                         } else if let update = updater.available {
                             statusBadge("新版本 \(update.displayVersion)", dot: Theme.online, fg: Theme.successText, bg: Theme.okTint)
                         } else {

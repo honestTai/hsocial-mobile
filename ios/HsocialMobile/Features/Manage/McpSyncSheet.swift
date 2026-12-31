@@ -108,7 +108,7 @@ struct McpSyncSheet: View {
                                             } label: {
                                                 HStack(spacing: 5) {
                                                     if oauthBusyHostId == target.hostId {
-                                                        ProgressView().controlSize(.mini)
+                                                        SquareSpinner(size: 11, tint: Theme.ink2)
                                                     } else {
                                                         Image(systemName: "arrow.up.right.square").font(.system(size: 11.5))
                                                     }
@@ -169,7 +169,7 @@ struct McpSyncSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if syncing {
-                        ProgressView()
+                        SquareSpinner(size: 14, tint: Theme.ink2)
                     } else {
                         Button("开始同步") {
                             Task { await runSync() }

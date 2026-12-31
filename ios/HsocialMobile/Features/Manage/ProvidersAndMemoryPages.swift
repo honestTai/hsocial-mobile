@@ -273,7 +273,7 @@ struct ProvidersPage: View {
                                 Task { await testProvider(item) }
                             } label: {
                                 if client.busy == "test-\(item.id)" {
-                                    ProgressView().controlSize(.mini).frame(width: 44)
+                                    SquareSpinner(size: 12, tint: Theme.ink3).frame(width: 44)
                                 } else {
                                     Text("测速")
                                 }
@@ -408,7 +408,7 @@ private struct ConnectProviderSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if client.busy == "connect" { ProgressView() } else {
+                    if client.busy == "connect" { SquareSpinner(size: 15, tint: Theme.ink2) } else {
                         Button("连接并启用") { Task { await connect() } }.disabled(!canSubmit)
                     }
                 }
@@ -477,7 +477,7 @@ private struct CcSwitchImportSheet: View {
                     } else if let errorText {
                         Text(errorText).font(.system(size: 14)).foregroundStyle(Theme.attentionText).padding(20)
                     } else {
-                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+                        SquareSpinner(size: 18, tint: Theme.ink3).frame(maxWidth: .infinity).padding(.vertical, 60)
                     }
                 }
                 .padding(16)
@@ -487,7 +487,7 @@ private struct CcSwitchImportSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if client.busy == "import-cc" { ProgressView() } else {
+                    if client.busy == "import-cc" { SquareSpinner(size: 15, tint: Theme.ink2) } else {
                         Button("导入 (\(selected.count))") {
                             Task {
                                 if await client.run("import-cc", done: "已导入选中配置", {
@@ -598,7 +598,7 @@ private struct AgentOfficialLoginSheet: View {
                         .frame(maxWidth: .infinity).padding(16)
                     } else {
                         VStack(spacing: 12) {
-                            ProgressView()
+                            SquareSpinner(size: 20, tint: Theme.ink3)
                             Text("正在启动官方登录流程…").font(.system(size: 14)).foregroundStyle(Theme.ink3)
                         }
                         .frame(maxWidth: .infinity).padding(.vertical, 52)
@@ -940,7 +940,7 @@ private struct EditProviderSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if client.busy == "edit-provider" {
-                        ProgressView()
+                        SquareSpinner(size: 15, tint: Theme.ink2)
                     } else {
                         Button("保存并启用") { Task { await save(apply: true) } }
                             .fontWeight(.semibold)
@@ -1125,7 +1125,7 @@ struct GooglePage: View {
                                     Task { await startOAuth(serviceIds: enabledIds.isEmpty ? nil : Array(enabledIds)) }
                                 } label: {
                                     HStack(spacing: 6) {
-                                        if oauthBusy { ProgressView().controlSize(.mini).tint(Theme.onInkFill) }
+                                        if oauthBusy { SquareSpinner(size: 11, tint: Theme.onInkFill) }
                                         else { Image(systemName: "arrow.up.right.square").font(.system(size: 12.5)) }
                                         Text("连接 Google 账号")
                                     }
@@ -1138,7 +1138,7 @@ struct GooglePage: View {
                                     Task { await startOAuth(serviceIds: Array(enabledIds)) }
                                 } label: {
                                     HStack(spacing: 6) {
-                                        if oauthBusy { ProgressView().controlSize(.mini).tint(Theme.onInkFill) }
+                                        if oauthBusy { SquareSpinner(size: 11, tint: Theme.onInkFill) }
                                         else { Image(systemName: "checkmark.shield").font(.system(size: 12.5)) }
                                         Text("授权新增的 \(pendingGrantIds.count) 项服务")
                                     }
@@ -1151,7 +1151,7 @@ struct GooglePage: View {
                                     Task { await startOAuth(serviceIds: g.services.map(\.id)) }
                                 } label: {
                                     HStack(spacing: 6) {
-                                        if oauthBusy { ProgressView().controlSize(.mini) }
+                                        if oauthBusy { SquareSpinner(size: 11, tint: Theme.ink2) }
                                         else { Image(systemName: "plus.circle").font(.system(size: 12.5)) }
                                         Text("一键授权全部 \(g.services.count) 项服务")
                                     }

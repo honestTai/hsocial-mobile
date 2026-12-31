@@ -292,7 +292,7 @@ struct SessionSubagentBar: View {
                 } label: {
                     HStack(spacing: 4) {
                         if reportingToParent {
-                            ProgressView().controlSize(.mini).tint(Theme.attentionText)
+                            SquareSpinner(size: 11, tint: Theme.attentionText)
                         } else {
                             Image(systemName: "paperplane.fill")
                                 .font(.system(size: 10))
@@ -335,7 +335,7 @@ struct SessionSubagentBar: View {
                         .background(Theme.attentionTint, in: Capsule())
                 } else if runningCount > 0 {
                     HStack(spacing: 4) {
-                        TypingDots(dotSize: 2.8)
+                        SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
                         Text("\(runningCount) 运行中")
                     }
                     .font(.system(size: 11, weight: .semibold))
@@ -446,7 +446,7 @@ private struct SubagentStatusGlyph: View {
         if child.needsYou {
             Circle().fill(Theme.attentionDot).frame(width: 7, height: 7)
         } else if child.running {
-            TypingDots(dotSize: 2.6)
+            SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
         } else if child.tone == .failed {
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.system(size: 11))
@@ -604,7 +604,7 @@ struct SessionWatchBanner: View {
                                 onOpenSession(ws.id)
                             } label: {
                                 HStack(spacing: 4) {
-                                    TypingDots(dotSize: 2.4)
+                                    SquareSpinner(size: 10, tint: Theme.orange, cornerRadius: 2.8, lineWidth: 1.5)
                                     Text(ws.title.isEmpty ? ws.id : ws.title)
                                         .font(.system(size: 11.5, weight: .medium))
                                         .foregroundStyle(Theme.ink)

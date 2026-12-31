@@ -16,6 +16,7 @@ struct BranchPicker: View {
     let target: ControlTarget
     let projectId: String
     let projectName: String
+    var worktreePath: String? = nil
     let onRefresh: (Branches) -> Void
     @State private var state: Branches?
     @State private var search = ""
@@ -59,7 +60,7 @@ struct BranchPicker: View {
                             }
                         }
                     }
-                } else if busy { ProgressView() }
+                } else if busy { SquareSpinner(size: 16, tint: Theme.ink3) }
             }
             .scrollContentBackground(.hidden).background(Theme.desk.ignoresSafeArea())
             .disabled(busy)
@@ -84,8 +85,8 @@ struct BranchPicker: View {
         do {
             let result: Branches
             if let selected, let state {
-                result = try await model.gitSwitch(target: target, state: state, kind: selected.kind, name: selected.name)
-            } else { result = try await model.gitBranches(target: target, projectId: projectId) }
+                result = try await model.gitSwitch(target: target, state: state, kind: selected.kind, name: selected.name, worktreePath: worktreePath)
+            } else { result = try await model.gitBranches(target: target, projectId: projectId, worktreePath: worktreePath) }
             guard !Task.isCancelled, result.projectId == projectId else { return }
             self.state = result
             onRefresh(result)
@@ -127,57 +128,100 @@ struct GitReviewView: View {
     let target: ControlTarget
     let projectId: String
     let shared: Bool
+    var worktreePath: String? = nil
+
+    private enum Tab: String, CaseIterable {
+        case review = "差异审查"
+        case actions = "Git 操作"
+    }
+
+    @State private var activeTab: Tab
     @State private var changes: GitReview?
     @State private var error: String?
     @State private var generation = 0
 
+    init(target: ControlTarget, projectId: String, shared: Bool, worktreePath: String? = nil) {
+        self.target = target
+        self.projectId = projectId
+        self.shared = shared
+        self.worktreePath = worktreePath
+        _activeTab = State(initialValue: (target.hasFullAccess && worktreePath != nil) ? .actions : .review)
+    }
+
     var body: some View {
         NavigationStack {
-            Group {
-                if !shared || !target.canConfirmWrites {
-                    ContentUnavailableView("尚未共享代码差异", systemImage: "lock", description: Text("在执行电脑的「项目」中开启 Git 差异共享。手机需有写入确认权限。"))
-                } else if let error {
-                    ContentUnavailableView("无法读取改动", systemImage: "exclamationmark.circle", description: Text(error))
-                } else if let changes {
-                    List {
-                        Section {
-                            if changes.changedFiles.isEmpty { Text("没有可查看的改动").foregroundStyle(.secondary) }
-                            ForEach(changes.changedFiles) { file in
-                                NavigationLink {
-                                    GitPatchView(target: target, projectId: projectId, file: file)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Text(file.code).monospaced().foregroundStyle(Theme.primaryLabel)
-                                        Text(file.path).font(.subheadline).lineLimit(2).truncationMode(.middle)
-                                        Spacer(minLength: 4)
-                                        DiffCount(additions: file.additions, deletions: file.deletions)
-                                    }
-                                }
-                            }
-                        } header: { Text("\(target.name) · \(changes.branch ?? "HEAD")") }
-                        footer: { Text(changes.limited ? "只显示前 200 项中的已跟踪文件。" : "仅显示已跟踪文件的改动。") }
+            VStack(spacing: 0) {
+                if target.hasFullAccess {
+                    Picker("模式", selection: $activeTab) {
+                        ForEach(Tab.allCases, id: \.self) { t in
+                            Text(t.rawValue).tag(t)
+                        }
                     }
-                    .scrollContentBackground(.hidden).background(Theme.desk.ignoresSafeArea())
-                } else { ProgressView() }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Theme.desk)
+                }
+
+                if activeTab == .actions && target.hasFullAccess {
+                    ProjectGitActionsSheetContent(
+                        target: target,
+                        projectId: projectId,
+                        worktreePath: worktreePath
+                    ) {
+                        generation += 1
+                    }
+                } else {
+                    reviewContent
+                }
             }
-            .navigationTitle("Git 改动").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(worktreePath != nil ? "Worktree Git" : "Git 改动").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                if shared && target.canConfirmWrites {
+                if (shared && target.canConfirmWrites) || target.hasFullAccess {
                     ToolbarItem(placement: .confirmationAction) { Button("刷新") { generation += 1 } }
                 }
             }
             .task(id: generation) {
-                guard shared && target.canConfirmWrites else { return }
+                guard (shared && target.canConfirmWrites) || (worktreePath != nil && target.hasFullAccess) else { return }
                 changes = nil
                 error = nil
                 do {
-                    let data = try await model.reviewChanges(target: target, projectId: projectId, as: GitReview.self)
+                    let data = try await model.reviewChanges(target: target, projectId: projectId, worktreePath: worktreePath, as: GitReview.self)
                     guard !Task.isCancelled, data.projectId == projectId else { return }
                     changes = data
                 } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
             }
         }
+    }
+
+    @ViewBuilder
+    private var reviewContent: some View {
+        if worktreePath == nil && (!shared || !target.canConfirmWrites) {
+            ContentUnavailableView("尚未共享代码差异", systemImage: "lock", description: Text("在执行电脑的「项目」中开启 Git 差异共享。手机需有写入确认权限。"))
+        } else if let error {
+            ContentUnavailableView("无法读取改动", systemImage: "exclamationmark.circle", description: Text(error))
+        } else if let changes {
+            List {
+                Section {
+                    if changes.changedFiles.isEmpty { Text("没有可查看的改动").foregroundStyle(.secondary) }
+                    ForEach(changes.changedFiles) { file in
+                        NavigationLink {
+                            GitPatchView(target: target, projectId: projectId, worktreePath: worktreePath, file: file)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text(file.code).monospaced().foregroundStyle(Theme.primaryLabel)
+                                Text(file.path).font(.subheadline).lineLimit(2).truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                DiffCount(additions: file.additions, deletions: file.deletions)
+                            }
+                        }
+                    }
+                } header: { Text("\(target.name) · \(changes.branch ?? "HEAD")\(worktreePath != nil ? " (Worktree)" : "")") }
+                footer: { Text(changes.limited ? "只显示前 200 项中的已跟踪文件。" : "仅显示已跟踪文件的改动。") }
+            }
+            .scrollContentBackground(.hidden).background(Theme.desk.ignoresSafeArea())
+        } else { SquareSpinner(size: 18, tint: Theme.ink3) }
     }
 }
 
@@ -189,6 +233,7 @@ private struct GitPatchView: View {
     @Environment(AppModel.self) private var model
     let target: ControlTarget
     let projectId: String
+    var worktreePath: String? = nil
     let file: GitReview.File
     @State private var cachedOnly = false
     @State private var lines: [String]?
@@ -216,7 +261,7 @@ private struct GitPatchView: View {
                         }
                     }.textSelection(.enabled)
                 }
-            } else { ProgressView() }
+            } else { SquareSpinner(size: 18, tint: Theme.ink3) }
             Spacer(minLength: 0)
         }
         .navigationTitle((file.path as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
@@ -224,7 +269,7 @@ private struct GitPatchView: View {
             lines = nil
             issue = nil
             do {
-                let result = try await model.reviewChanges(target: target, projectId: projectId, path: file.path, staged: staged, as: Patch.self)
+                let result = try await model.reviewChanges(target: target, projectId: projectId, path: file.path, staged: staged, worktreePath: worktreePath, as: Patch.self)
                 guard !Task.isCancelled, result.staged == staged, result.relPath == file.path, result.projectId == projectId else { return }
                 if result.diff.isEmpty { issue = "差异已变化，请返回并刷新。"; return }
                 lines = result.diff.components(separatedBy: "\n") + (result.truncated ? ["内容过长，完整差异请在执行设备上查看。"] : [])
